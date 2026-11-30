@@ -289,7 +289,10 @@ export function getCouponRequestFields() {
  */
 export function updateAffiliateStatus(couponStatus) {
   const entry = (couponStatus || []).find((e) => isAffiliateCode(e?.code));
-  if (entry) affiliateIneligible = entry.status === 'rejected_invalid';
+  if (entry) {
+    affiliateIneligible = entry.status === 'rejected_invalid'
+      || entry.status === 'rejected_not_combinable_with_promotion';
+  }
 }
 
 /**

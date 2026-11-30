@@ -68,7 +68,8 @@ export function renderCouponStatus(container, couponStatus, strings = {}) {
   (couponStatus || [])
     .filter((entry) => entry?.status && entry.status !== 'applied')
     // A rejected affiliate code is shown with its own notice (renderCouponPills).
-    .filter((entry) => !(entry.status === 'rejected_invalid' && isAffiliateCode(entry.code)))
+    .filter((entry) => !(isAffiliateCode(entry.code)
+      && ['rejected_invalid', 'rejected_not_combinable_with_promotion'].includes(entry.status)))
     .forEach(({ code, status }) => {
       const message = getStatusMessage(status, strings);
       if (!message) return;

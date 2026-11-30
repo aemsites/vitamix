@@ -236,6 +236,8 @@ test('updateAffiliateStatus tracks whether the affiliate coupon applied', () => 
   assert.equal(isAffiliateIneligible(), true);
   updateAffiliateStatus([{ code: '06-aff', status: 'applied' }]);
   assert.equal(isAffiliateIneligible(), false);
+  updateAffiliateStatus([{ code: '06-AFF', status: 'rejected_not_combinable_with_promotion' }]);
+  assert.equal(isAffiliateIneligible(), true);
 });
 
 test('isAffiliateIneligible is false without an affiliate code', () => {
