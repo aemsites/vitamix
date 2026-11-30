@@ -1,4 +1,5 @@
 import { logOperation } from '../../scripts/operations-log.js';
+import { apiFetch } from '../../scripts/api-fetch.js';
 import { clearFieldError, validateField } from './checkout-validation.js';
 
 const US_STATES = [
@@ -228,7 +229,7 @@ export async function callValidateAddress(apiOrigin, payload, sessionToken) {
   const url = new URL(`${apiOrigin}/places/validate`);
   if (sessionToken) url.searchParams.set('sessiontoken', sessionToken);
 
-  const resp = await fetch(url.toString(), {
+  const resp = await apiFetch(url.toString(), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -1113,7 +1114,7 @@ function initPlacesAutocomplete(section, config) {
       const params = new URLSearchParams({
         place_id: prediction.placeId, sessiontoken: sessionToken,
       });
-      const resp = await fetch(`${config.apiOrigin}/places/details?${params}`);
+      const resp = await apiFetch(`${config.apiOrigin}/places/details?${params}`);
       if (resp.ok) {
         const data = await resp.json();
         if (data.addressComponents) {
@@ -1199,7 +1200,7 @@ function initPlacesAutocomplete(section, config) {
           sessiontoken: sessionToken,
           regioncode: regionCode,
         });
-        const resp = await fetch(`${config.apiOrigin}/places/autocomplete?${params}`);
+        const resp = await apiFetch(`${config.apiOrigin}/places/autocomplete?${params}`);
         if (!resp.ok) return;
         const data = await resp.json();
         showDropdown(data.suggestions || []);

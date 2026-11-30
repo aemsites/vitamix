@@ -274,7 +274,8 @@ body.modal-open {
 /* add to comparsion list modal and add to car (atc) */
 .modal#compare dialog,
 .modal#atc-error dialog,
-.modal#sync dialog {
+.modal#sync dialog,
+.modal#network-error dialog {
   max-width: 450px;
   background-color: var(--color-background);
   color: var(--color-gray-900);
@@ -286,13 +287,15 @@ body.modal-open {
 
 .modal#compare dialog::backdrop,
 .modal#atc-error dialog::backdrop,
-.modal#sync dialog::backdrop {
+.modal#sync dialog::backdrop,
+.modal#network-error dialog::backdrop {
   background-color: var(--overlay-lighter);
 }
 
 .modal#compare dialog .close-button,
 .modal#atc-error dialog .close-button,
-.modal#sync dialog .close-button {
+.modal#sync dialog .close-button,
+.modal#network-error dialog .close-button {
   background-color: var(--color-charcoal);
   border-radius: 50%;
   border: 12px solid var(--color-background);
@@ -303,7 +306,9 @@ body.modal-open {
 .modal#atc-error .close-button .icon.icon-close::before,
 .modal#atc-error .close-button .icon.icon-close::after,
 .modal#sync .close-button .icon.icon-close::before,
-.modal#sync .close-button .icon.icon-close::after {
+.modal#sync .close-button .icon.icon-close::after,
+.modal#network-error .close-button .icon.icon-close::before,
+.modal#network-error .close-button .icon.icon-close::after {
   width: 16px;
 }
 
@@ -315,13 +320,15 @@ body.modal-open {
 
 .modal#compare dialog .button-wrapper,
 .modal#atc-error dialog .button-wrapper,
-.modal#sync dialog .button-wrapper {
+.modal#sync dialog .button-wrapper,
+.modal#network-error dialog .button-wrapper {
   justify-content: center;
 }
 
 .modal#compare dialog .button,
 .modal#atc-error dialog .button,
-.modal#sync dialog .button {
+.modal#sync dialog .button,
+.modal#network-error dialog .button {
   border: 0;
   padding: 0;
   background-color: transparent;
@@ -333,8 +340,23 @@ body.modal-open {
 @media (width >= 900px) {
   .modal#compare dialog .modal-content,
   .modal#atc-error dialog .modal-content,
-  .modal#sync dialog .modal-content {
+  .modal#sync dialog .modal-content,
+  .modal#network-error dialog .modal-content {
     margin-bottom: 44px;
+  }
+}
+
+.modal#network-error dialog h2 {
+  font-size: var(--heading-size-l);
+}
+
+.modal#network-error dialog p:not(.button-wrapper) {
+  font-weight: normal;
+}
+
+@media (width >= 900px) {
+  .modal#network-error dialog .modal-content {
+    padding: 0 32px;
   }
 }
 
