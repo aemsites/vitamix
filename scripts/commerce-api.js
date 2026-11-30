@@ -8,6 +8,7 @@ import {
 } from './recaptcha.js';
 import { getLocaleAndLanguage, hasSimulatedDate, loggedFetch } from './scripts.js';
 import { logApiError, logNetworkError } from './operations-log.js';
+import { apiFetch } from './api-fetch.js';
 import { getAffiliateCode, normalizeCouponCode } from './commerce/coupon-state.js';
 import { applyPriceCorrection } from './commerce/price-correction.js';
 
@@ -112,11 +113,11 @@ async function post(path, body, recaptchaAction) {
   const url = `${getConfig().apiOrigin}${path}`;
   const send = async () => {
     try {
-      const resp = await loggedFetch(simulation ? simulation.withSimulatedDate(url) : url, {
+      const resp = await apiFetch(simulation ? simulation.withSimulatedDate(url) : url, {
         method: 'POST',
         headers,
         body: JSON.stringify(payload),
-      });
+      }, { retry: path !== '/orders', fetchFn: loggedFetch });
       return { resp, data: await resp.json() };
     } catch (err) {
       logNetworkError({
@@ -447,7 +448,7 @@ async function request(path, body, method, extraHeaders = {}) {
   let resp;
   let data;
   try {
-    resp = await fetch(`${getConfig().apiOrigin}${path}`, {
+    resp = await apiFetch(`${getConfig().apiOrigin}${path}`, {
       method,
       headers,
       ...(body !== null ? { body: JSON.stringify(body) } : {}),
