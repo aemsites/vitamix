@@ -1,4 +1,5 @@
 import { getConfig } from './commerce-config.js';
+import { apiFetch } from './api-fetch.js';
 import { mintRecaptchaToken, RECAPTCHA_ACTIONS, RECAPTCHA_HEADER } from './recaptcha.js';
 
 /** localStorage key for the JWT issued after OTP verification */
@@ -169,7 +170,7 @@ export async function login(email, country, locale) {
   const headers = { 'Content-Type': 'application/json' };
   const recaptchaToken = await mintRecaptchaToken(RECAPTCHA_ACTIONS.AUTH_LOGIN);
   if (recaptchaToken) headers[RECAPTCHA_HEADER] = recaptchaToken;
-  const resp = await fetch(`${getConfig().apiOrigin}/auth/login`, {
+  const resp = await apiFetch(`${getConfig().apiOrigin}/auth/login`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ email, country, locale }),
@@ -199,7 +200,7 @@ export async function login(email, country, locale) {
  * @throws {Error} If the code is invalid, expired, or the request fails
  */
 export async function verifyCode(email, code, hash, exp) {
-  const resp = await fetch(`${getConfig().apiOrigin}/auth/callback`, {
+  const resp = await apiFetch(`${getConfig().apiOrigin}/auth/callback`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -234,7 +235,7 @@ export async function verifyCode(email, code, hash, exp) {
 export async function logout() {
   const token = getToken();
   try {
-    await fetch(`${getConfig().apiOrigin}/auth/logout`, {
+    await apiFetch(`${getConfig().apiOrigin}/auth/logout`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -289,7 +290,7 @@ export async function authFetch(url, options = {}) {
   const headers = new Headers(options.headers || {});
   headers.set('Authorization', `Bearer ${token}`);
 
-  const resp = await fetch(url, { ...options, headers });
+  const resp = await apiFetch(url, { ...options, headers });
   if (resp.status === 401) {
     clearToken();
     localStorage.removeItem(AUTH_USER_KEY);

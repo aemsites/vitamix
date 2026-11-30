@@ -27,6 +27,7 @@
 
 import cart from './cart.js';
 import { getConfig } from './commerce-config.js';
+import { apiFetch } from './api-fetch.js';
 
 // Inlined to avoid an import cycle (auth-api -> recaptcha -> scripts -> here).
 const AUTH_TOKEN_SESSION_KEY = 'auth_token';
@@ -180,7 +181,7 @@ export async function ensurePriceRulesLoaded() {
       let token = null;
       try { token = sessionStorage.getItem(AUTH_TOKEN_SESSION_KEY); } catch { /* noop */ }
       if (token) headers.Authorization = `Bearer ${token}`;
-      const res = await fetch(getEndpoint(), withTimeout({ method: 'GET', headers }));
+      const res = await apiFetch(getEndpoint(), withTimeout({ method: 'GET', headers }));
       if (!res.ok) throw new Error(`price-rules ${res.status}`);
       const payload = await res.json();
       noteSimulatedAt(payload);
@@ -721,7 +722,7 @@ export function reconcileWithServer({ force = false } = {}) {
     try {
       await loadSimulation();
       // Direct fetch: importing commerce-api.js here would close an import cycle.
-      const res = await fetch(withSimulatedDate(`${getConfig().apiOrigin}/estimate/price`), withTimeout({
+      const res = await apiFetch(withSimulatedDate(`${getConfig().apiOrigin}/estimate/price`), withTimeout({
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ country: getConfig().getLocale(), items }),
