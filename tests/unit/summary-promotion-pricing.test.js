@@ -222,6 +222,18 @@ const coupon = (amount = 30) => ({
     assert.equal(requests.length, 0);
   });
 
+  test(`${prefix}: labels coupon rows with the code, other rows with their name`, async () => {
+    seedCart('160.00');
+    response = {
+      subtotal: '160.00',
+      discounts: [coupon('30.00'), { id: 'cart-rule', source: 'auto', name: 'Cart savings', amount: '5.25' }],
+    };
+    const summary = await mount();
+    assert.match(summary.discounts.textContent, /\(SAVE\).*-\$30\.00/);
+    assert.doesNotMatch(summary.discounts.textContent, /Test coupon/);
+    assert.match(summary.discounts.textContent, /Cart savings.*-\$5\.25/);
+  });
+
   test(`${prefix}: additional discounts cannot make the estimated total negative`, async () => {
     seedCart('10.00');
     response = { subtotal: 10, discounts: [coupon(20)] };
@@ -259,7 +271,8 @@ test('order-summary: promotion rows stay additive through shipping selection and
   const discounts = block.querySelector('.order-summary-discounts');
   assert.equal(discounts.childElementCount, 2);
   assert.match(discounts.textContent, /Test promotion.*-\$40.00/);
-  assert.match(discounts.textContent, /-\$30.00/);
+  assert.match(discounts.textContent, /\(SAVE\).*-\$30.00/);
+  assert.doesNotMatch(discounts.textContent, /Test coupon/);
 
   events.emit('checkout:preview', {
     preview: {
