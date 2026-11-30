@@ -1,6 +1,6 @@
 import { getMetadata } from '../aem.js';
 import {
-  addCoupon, getAutoCoupons, isAffiliateCode, isAffiliateIneligible, AUTO_COUPON_SOURCE,
+  addCoupon, getAutoCoupons, isAffiliateCode, AUTO_COUPON_SOURCE,
 } from './coupon-state.js';
 
 const isProd = window.location.hostname === 'www.vitamix.com';
@@ -29,7 +29,7 @@ function buildIDMeAuthUrl(callbackUrl) {
 
 // An affiliate coupon that does not apply to the cart keeps verification available.
 function hasIDMeCoupon() {
-  return getAutoCoupons().some((c) => !(isAffiliateCode(c.code) && isAffiliateIneligible()));
+  return getAutoCoupons().some((c) => !(isAffiliateCode(c.code) && c.applied === false));
 }
 
 export function syncIDMeVisibility() {

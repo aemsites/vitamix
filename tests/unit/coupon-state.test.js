@@ -82,7 +82,7 @@ test('setManualCoupon replaces the manual entry but preserves auto coupons', () 
     { code: 'NEW', source: 'manual' },
   ]);
   assert.equal(getManualCoupon(), 'NEW');
-  assert.deepEqual(getAutoCoupons(), [{ code: 'IDME20', source: 'auto' }]);
+  assert.deepEqual(getAutoCoupons(), [{ code: 'IDME20', source: 'auto', applied: true }]);
 });
 
 test('setManualCoupon with an empty code clears only the manual entry', () => {
@@ -100,7 +100,7 @@ test('removeCoupon removes case-insensitively', () => {
 });
 
 test('clearCoupons wipes the array key and both legacy scalars', () => {
-  setCoupons([{ code: 'IDME20', source: 'auto' }]);
+  setCoupons([{ code: 'IDME20', source: 'auto', applied: true }]);
   clearCoupons();
   assert.deepEqual(getCoupons(), []);
   assert.equal(sessionStorage.getItem('checkout_coupon_code'), null);
@@ -201,7 +201,7 @@ test('getCoupons adds the affiliate code as an auto coupon', () => {
     { code: 'SAVE10', source: 'manual' },
     { code: '06-AFF', source: 'auto' },
   ]);
-  assert.deepEqual(getAutoCoupons(), [{ code: '06-AFF', source: 'auto' }]);
+  assert.deepEqual(getAutoCoupons(), [{ code: '06-AFF', source: 'auto', applied: true }]);
   assert.equal(getManualCoupon(), 'SAVE10');
 });
 
@@ -245,4 +245,50 @@ test('isAffiliateIneligible is false without an affiliate code', () => {
   updateAffiliateStatus([{ code: '06-AFF', status: 'rejected_invalid' }]);
   clearAffiliateCode();
   assert.equal(isAffiliateIneligible(), false);
+});
+
+test('getAutoCoupons marks codes rejected by the last response as not applied', () => {
+  setAffiliateCode('06-AFF');
+  addCoupon('IDME10', 'auto');
+  assert.deepEqual(getAutoCoupons().map((c) => c.applied), [true, true]);
+
+  updateAffiliateStatus([
+    { code: '06-AFF', status: 'rejected_not_combinable' },
+    { code: 'IDME10', status: 'applied' },
+  ]);
+  assert.deepEqual(getAutoCoupons().map((c) => [c.code, c.applied]), [['06-AFF', false], ['IDME10', true]]);
+  assert.equal(isAffiliateIneligible(), false);
+
+  updateAffiliateStatus([{ code: 'SAVE10', status: 'applied' }]);
+  assert.equal(getAutoCoupons().find((c) => c.code === '06-AFF').applied, false);
+
+  updateAffiliateStatus([{ code: '06-aff', status: 'applied' }]);
+  assert.equal(getAutoCoupons().find((c) => c.code === '06-AFF').applied, true);
+});
+
+test('removing or clearing a coupon forgets its status', () => {
+  addCoupon('IDME10', 'auto');
+  updateAffiliateStatus([{ code: 'IDME10', status: 'rejected_not_combinable' }]);
+  removeCoupon('IDME10');
+  addCoupon('IDME10', 'auto');
+  assert.equal(getAutoCoupons()[0].applied, true);
+
+  updateAffiliateStatus([{ code: 'IDME10', status: 'rejected_not_combinable' }]);
+  clearCoupons();
+  addCoupon('IDME10', 'auto');
+  assert.equal(getAutoCoupons()[0].applied, true);
+
+  setAffiliateCode('06-AFF');
+  updateAffiliateStatus([{ code: '06-AFF', status: 'rejected_not_combinable' }]);
+  clearAffiliateCode();
+  setAffiliateCode('06-AFF');
+  assert.equal(getAutoCoupons().find((c) => c.code === '06-AFF').applied, true);
+});
+
+test('replacing the manual coupon forgets the dropped code status', () => {
+  setManualCoupon('SAVE10');
+  updateAffiliateStatus([{ code: 'SAVE10', status: 'rejected_invalid' }]);
+  setManualCoupon('');
+  addCoupon('SAVE10', 'auto');
+  assert.equal(getAutoCoupons()[0].applied, true);
 });

@@ -102,6 +102,12 @@ function syncLegacyScalars(list) {
 }
 
 let affiliateIneligible = false;
+// Last pricing-response status per normalized coupon code.
+const couponStatuses = new Map();
+
+function forgetStatus(code) {
+  couponStatuses.delete(normalizeCouponCode(String(code || '').trim()));
+}
 
 /**
  * Records the coupon code an affiliate link was landed with. It stays in the
@@ -127,6 +133,7 @@ export function getAffiliateCode() {
 
 /** Clears the affiliate coupon code. */
 export function clearAffiliateCode() {
+  forgetStatus(getAffiliateCode());
   sessionStorage.removeItem(AFFILIATE_CODE_KEY);
   affiliateIneligible = false;
 }
@@ -210,6 +217,10 @@ export function addCoupon(code, source = MANUAL_COUPON_SOURCE) {
   return setCoupons([...getCoupons(), { code, source }]);
 }
 
+function isSameCode(a, b) {
+  return normalizeCouponCode(a) === normalizeCouponCode(b);
+}
+
 /**
  * Sets the single manually-entered coupon, replacing any prior manual entry
  * while preserving auto (ID.me / affiliate) coupons and their order. Passing an
@@ -218,8 +229,11 @@ export function addCoupon(code, source = MANUAL_COUPON_SOURCE) {
  * @returns {Array<{code: string, source: 'auto'|'manual'}>}
  */
 export function setManualCoupon(code) {
-  const kept = getCoupons().filter((c) => c.source === AUTO_COUPON_SOURCE);
+  const current = getCoupons();
+  const kept = current.filter((c) => c.source === AUTO_COUPON_SOURCE);
   const trimmed = (code || '').trim();
+  current.filter((c) => c.source !== AUTO_COUPON_SOURCE && !isSameCode(c.code, trimmed))
+    .forEach((c) => forgetStatus(c.code));
   if (trimmed) kept.push({ code: trimmed, source: MANUAL_COUPON_SOURCE });
   return setCoupons(kept);
 }
@@ -231,11 +245,13 @@ export function setManualCoupon(code) {
  */
 export function removeCoupon(code) {
   const key = (code || '').trim().toLowerCase();
+  forgetStatus(code);
   return setCoupons(getCoupons().filter((c) => c.code.toLowerCase() !== key));
 }
 
 /** Clears all coupon state (array key + legacy scalars). */
 export function clearCoupons() {
+  couponStatuses.clear();
   sessionStorage.removeItem(COUPONS_KEY);
   sessionStorage.removeItem(LEGACY_CODE_KEY);
   sessionStorage.removeItem(LEGACY_SOURCE_KEY);
@@ -251,10 +267,15 @@ export function getManualCoupon() {
 
 /**
  * The auto/verified coupons (drive the coupon pills).
- * @returns {Array<{code: string, source: 'auto'}>}
+ * @returns {Array<{code: string, source: 'auto', applied: boolean}>}
  */
 export function getAutoCoupons() {
-  return getCoupons().filter((c) => c.source === AUTO_COUPON_SOURCE);
+  return getCoupons()
+    .filter((c) => c.source === AUTO_COUPON_SOURCE)
+    .map((c) => ({
+      ...c,
+      applied: !String(couponStatuses.get(normalizeCouponCode(c.code)) || '').startsWith('rejected'),
+    }));
 }
 
 /**
@@ -288,6 +309,11 @@ export function getCouponRequestFields() {
  * @param {Array<{code: string, status: string}>} couponStatus
  */
 export function updateAffiliateStatus(couponStatus) {
+  (couponStatus || []).forEach((e) => {
+    if (e?.code && typeof e.status === 'string') {
+      couponStatuses.set(normalizeCouponCode(String(e.code).trim()), e.status);
+    }
+  });
   const entry = (couponStatus || []).find((e) => isAffiliateCode(e?.code));
   if (entry) {
     affiliateIneligible = entry.status === 'rejected_invalid'

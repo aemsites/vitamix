@@ -172,6 +172,34 @@ describe('ID.me checkout integration', () => {
     clearAffiliateCode();
   });
 
+  it('keeps ID.me available when the affiliate coupon lost to another offer', async () => {
+    const {
+      setAffiliateCode, updateAffiliateStatus, clearAffiliateCode,
+    } = await import('../../scripts/commerce/coupon-state.js');
+    setAffiliateCode('06-AFF');
+    const { inserted, insertAfterEl } = installIDMeDom();
+    const { initIDMe, syncIDMeVisibility } = await importIDMe();
+
+    initIDMe(insertAfterEl);
+    updateAffiliateStatus([{ code: '06-AFF', status: 'rejected_not_combinable' }]);
+    syncIDMeVisibility();
+    assert.equal(inserted[0].element.hidden, false);
+
+    clearAffiliateCode();
+  });
+
+  it('keeps ID.me hidden while a stored ID.me coupon lost to another offer', async () => {
+    const { addCoupon, updateAffiliateStatus } = await import('../../scripts/commerce/coupon-state.js');
+    addCoupon('IDME10', 'auto');
+    const { inserted, insertAfterEl } = installIDMeDom();
+    const { initIDMe, syncIDMeVisibility } = await importIDMe();
+
+    initIDMe(insertAfterEl);
+    updateAffiliateStatus([{ code: 'IDME10', status: 'rejected_not_combinable' }]);
+    syncIDMeVisibility();
+    assert.equal(inserted[0].element.hidden, true);
+  });
+
   it('opens ID.me in a popup and applies the returned coupon in the opener', async () => {
     const { anchor, inserted, insertAfterEl } = installIDMeDom();
     const popupWindow = {
