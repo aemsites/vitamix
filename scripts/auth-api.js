@@ -290,7 +290,7 @@ export async function authFetch(url, options = {}) {
   const headers = new Headers(options.headers || {});
   headers.set('Authorization', `Bearer ${token}`);
 
-  const resp = await apiFetch(url, { ...options, headers });
+  const resp = await apiFetch(url, { ...options, headers }, { retry: options.method !== 'POST' });
   if (resp.status === 401) {
     clearToken();
     localStorage.removeItem(AUTH_USER_KEY);

@@ -11,17 +11,17 @@ const ALTERNATE_ORIGINS = {
 const COPY = {
   en: {
     title: "We're having trouble connecting",
-    message: "Your network may be blocking our store services, so features like checkout, sign-in and pricing might not work. If you're using a VPN, turn it off and try again, or switch to a different network, such as your mobile data.",
+    message: 'Your VPN or network may be blocking the connection. Try turning off your VPN or switching to another internet connection, then try again.',
     close: 'Close',
   },
   fr: {
     title: 'Problème de connexion',
-    message: 'Votre réseau bloque peut-être nos services en ligne. Le paiement, la connexion et les prix pourraient donc ne pas fonctionner. Si vous utilisez un RPV (VPN), désactivez-le et réessayez, ou passez à un autre réseau, comme vos données mobiles.',
+    message: 'Votre RPV (VPN) ou votre réseau bloque peut-être la connexion. Essayez de désactiver votre RPV ou de passer à une autre connexion Internet, puis réessayez.',
     close: 'Fermer',
   },
   es: {
     title: 'Tenemos problemas para conectarnos',
-    message: 'Es posible que tu red esté bloqueando los servicios de nuestra tienda, por lo que funciones como el pago, el inicio de sesión y los precios podrían no funcionar. Si usas una VPN, desactívala e inténtalo de nuevo, o cambia a otra red, como tus datos móviles.',
+    message: 'Es posible que tu VPN o tu red estén bloqueando la conexión. Intenta desactivar tu VPN o cambiar a otra conexión a internet y vuelve a intentarlo.',
     close: 'Cerrar',
   },
 };

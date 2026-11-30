@@ -314,8 +314,7 @@ body.modal-open {
 
 .modal#compare dialog .product,
 .modal#atc-error dialog .product,
-.modal#sync dialog .product,
-.modal#network-error dialog .product {
+.modal#sync dialog .product {
   font-size: var(--body-size-m);
 }
 
