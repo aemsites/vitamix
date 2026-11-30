@@ -137,6 +137,11 @@ test('getStatusMessage maps rejected statuses and is empty for applied', () => {
   };
   assert.equal(getStatusMessage('rejected_invalid', strings), 'invalid');
   assert.equal(getStatusMessage('rejected_not_combinable', strings), 'not combinable');
+  assert.equal(getStatusMessage('rejected_not_combinable_with_promotion', strings), 'not combinable');
+  assert.equal(
+    getStatusMessage('rejected_not_combinable_with_promotion', { ...strings, couponRejectedPromotion: 'sale' }),
+    'sale',
+  );
   assert.equal(getStatusMessage('applied', strings), '');
 });
 
@@ -165,6 +170,10 @@ test('getCouponErrorCode maps API error codes to coupon rejection codes', () => 
   );
   assert.equal(getCouponErrorCode({ code: 'ADOBE_COMMERCE_COUPON_EXPIRED' }), 'coupon_expired');
   assert.equal(getCouponErrorCode({ errorHeader: 'coupon_not_found' }), 'coupon_not_found');
+  assert.equal(
+    getCouponErrorCode({ body: { code: 'ADOBE_COMMERCE_COUPON_NOT_COMBINABLE_WITH_PROMOTION' } }),
+    'coupon_not_combinable_with_promotion',
+  );
 });
 
 test('getCouponErrorCode returns null for non-coupon failures', () => {
@@ -227,6 +236,8 @@ test('updateAffiliateStatus tracks whether the affiliate coupon applied', () => 
   assert.equal(isAffiliateIneligible(), true);
   updateAffiliateStatus([{ code: '06-aff', status: 'applied' }]);
   assert.equal(isAffiliateIneligible(), false);
+  updateAffiliateStatus([{ code: '06-AFF', status: 'rejected_not_combinable_with_promotion' }]);
+  assert.equal(isAffiliateIneligible(), true);
 });
 
 test('isAffiliateIneligible is false without an affiliate code', () => {

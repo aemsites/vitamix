@@ -58,7 +58,8 @@ export function renderCouponPills(container, autoCoupons, onRemove, strings = {}
  * for `rejected_invalid`, so the copy is generic per status.
  * @param {HTMLElement} container
  * @param {Array<{code: string, status: string}>} couponStatus
- * @param {{couponRejectedInvalid?: string, couponRejectedNotCombinable?: string}} strings
+ * @param {{couponRejectedInvalid?: string, couponRejectedNotCombinable?: string,
+ *   couponRejectedPromotion?: string}} strings
  * @returns {boolean} whether any message was rendered
  */
 export function renderCouponStatus(container, couponStatus, strings = {}) {
@@ -67,7 +68,8 @@ export function renderCouponStatus(container, couponStatus, strings = {}) {
   (couponStatus || [])
     .filter((entry) => entry?.status && entry.status !== 'applied')
     // A rejected affiliate code is shown with its own notice (renderCouponPills).
-    .filter((entry) => !(entry.status === 'rejected_invalid' && isAffiliateCode(entry.code)))
+    .filter((entry) => !(isAffiliateCode(entry.code)
+      && ['rejected_invalid', 'rejected_not_combinable_with_promotion'].includes(entry.status)))
     .forEach(({ code, status }) => {
       const message = getStatusMessage(status, strings);
       if (!message) return;
