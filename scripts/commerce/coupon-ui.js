@@ -58,7 +58,8 @@ export function renderCouponPills(container, autoCoupons, onRemove, strings = {}
  * for `rejected_invalid`, so the copy is generic per status.
  * @param {HTMLElement} container
  * @param {Array<{code: string, status: string}>} couponStatus
- * @param {{couponRejectedInvalid?: string, couponRejectedNotCombinable?: string}} strings
+ * @param {{couponRejectedInvalid?: string, couponRejectedNotCombinable?: string,
+ *   couponRejectedPromotion?: string}} strings
  * @returns {boolean} whether any message was rendered
  */
 export function renderCouponStatus(container, couponStatus, strings = {}) {
