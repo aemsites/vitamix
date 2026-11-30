@@ -39,6 +39,7 @@ const COUPON_ERROR_CODES = new Set([
   'coupon_invalid_format', 'coupon_not_found', 'coupon_inactive', 'coupon_expired',
   'coupon_exhausted', 'coupon_country_mismatch', 'coupon_minimum_not_met',
   'coupon_product_not_eligible', 'coupon_manual_entry_rejected',
+  'coupon_not_combinable_with_promotion',
 ]);
 
 const API_ERROR_PREFIX = 'ADOBE_COMMERCE_';
@@ -288,7 +289,10 @@ export function getCouponRequestFields() {
  */
 export function updateAffiliateStatus(couponStatus) {
   const entry = (couponStatus || []).find((e) => isAffiliateCode(e?.code));
-  if (entry) affiliateIneligible = entry.status === 'rejected_invalid';
+  if (entry) {
+    affiliateIneligible = entry.status === 'rejected_invalid'
+      || entry.status === 'rejected_not_combinable_with_promotion';
+  }
 }
 
 /**
@@ -319,11 +323,15 @@ export function getCouponErrorCode(err) {
  * withholds the reason for `rejected_invalid` (to prevent code enumeration), so
  * the copy is generic per status. Returns '' for `applied` / unknown statuses.
  * @param {string} status
- * @param {{couponRejectedInvalid?: string, couponRejectedNotCombinable?: string}} strings
+ * @param {{couponRejectedInvalid?: string, couponRejectedNotCombinable?: string,
+ *   couponRejectedPromotion?: string}} strings
  * @returns {string}
  */
 export function getStatusMessage(status, strings = {}) {
   if (status === 'rejected_invalid') return strings.couponRejectedInvalid || '';
   if (status === 'rejected_not_combinable') return strings.couponRejectedNotCombinable || '';
+  if (status === 'rejected_not_combinable_with_promotion') {
+    return strings.couponRejectedPromotion || strings.couponRejectedNotCombinable || '';
+  }
   return '';
 }

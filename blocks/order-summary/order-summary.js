@@ -18,12 +18,14 @@ const LOCAL_STRINGS = {
     affiliateNotEligible: 'Product not eligible for affiliate discount.',
     couponRejectedInvalid: 'isn\'t a valid coupon code.',
     couponRejectedNotCombinable: 'can\'t be combined with your other offers.',
+    couponRejectedPromotion: 'can\'t be combined with the sale prices in your cart.',
   },
   'fr-ca': {
     removeCoupon: 'Retirer le coupon',
     affiliateNotEligible: 'Produit non admissible au rabais d\'affiliation.',
     couponRejectedInvalid: 'n\'est pas un code promo valide.',
     couponRejectedNotCombinable: 'ne peut pas être combiné avec vos autres offres.',
+    couponRejectedPromotion: 'ne peut pas être combiné avec les prix soldés de votre panier.',
   },
 };
 
@@ -38,6 +40,7 @@ const COUPON_ERROR_MESSAGES = {
     coupon_minimum_not_met: 'Your order total doesn\'t meet the minimum required for this coupon.',
     coupon_product_not_eligible: 'No items in your cart are eligible for this coupon.',
     coupon_manual_entry_rejected: 'This coupon cannot be entered manually.',
+    coupon_not_combinable_with_promotion: 'This coupon can\'t be combined with the sale prices in your cart.',
     default: 'This coupon code could not be applied.',
   },
   'fr-ca': {
@@ -50,6 +53,7 @@ const COUPON_ERROR_MESSAGES = {
     coupon_minimum_not_met: 'Le total de votre commande est inférieur au minimum requis pour ce coupon.',
     coupon_product_not_eligible: 'Aucun article de votre panier n\'est éligible à ce coupon.',
     coupon_manual_entry_rejected: 'Ce coupon ne peut pas être saisi manuellement.',
+    coupon_not_combinable_with_promotion: 'Ce coupon ne peut pas être combiné avec les prix soldés de votre panier.',
     default: 'Ce code promo n\'a pas pu être appliqué.',
   },
 };
@@ -316,7 +320,7 @@ export default async function decorate(block) {
       const code = couponCodeFromDiscount(d);
       const removable = !!code && code.toLowerCase() === manualCode;
       discountsEl.appendChild(buildDiscountRow(
-        d.name || s.discount,
+        code ? `${s.discount} (${code})` : (d.name || s.discount),
         `-${formatPrice(parseFloat(d.amount), currency)}`,
         removable,
       ));
