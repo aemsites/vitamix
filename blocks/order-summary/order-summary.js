@@ -320,7 +320,7 @@ export default async function decorate(block) {
       const code = couponCodeFromDiscount(d);
       const removable = !!code && code.toLowerCase() === manualCode;
       discountsEl.appendChild(buildDiscountRow(
-        d.name || s.discount,
+        code ? `${s.discount} (${code})` : (d.name || s.discount),
         `-${formatPrice(parseFloat(d.amount), currency)}`,
         removable,
       ));
