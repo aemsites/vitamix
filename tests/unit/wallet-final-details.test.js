@@ -404,6 +404,25 @@ describe('Apple Pay express final details', () => {
         );
       });
 
+      test('corrected contact details on the same session complete checkout once', async () => {
+        const { errors, completed, cart } = await authorize(entryPoint, { ...FULL, locality: '' });
+        assert.equal(session.completed[0].status, FakeApplePaySession.STATUS_FAILURE);
+
+        const sameSession = session;
+        await session.onshippingcontactselected({ shippingContact: REDACTED });
+        await session.onpaymentauthorized({
+          payment: { token: { paymentData: {} }, shippingContact: FULL, billingContact: BILLING },
+        });
+        assert.equal(session, sameSession, 'no new Apple Pay session');
+        assert.equal(ordersPosted().length, 1);
+        assert.equal(paymentsPosted().length, 1);
+        assert.equal(ordersPosted()[0].body.shipping.city, 'Cleveland');
+        assert.equal(session.completed[1], FakeApplePaySession.STATUS_SUCCESS);
+        assert.equal(completed.length, 1);
+        assert.deepEqual(errors, []);
+        assert.equal(cart.cleared, 0, 'cart clearing is left to onComplete');
+      });
+
       test('an invalid contact email is a contact field error', async () => {
         await authorize(entryPoint, { ...FULL, emailAddress: 'apple@example' });
         assert.equal(ordersPosted().length, 0);
@@ -554,6 +573,21 @@ describe('form-based Apple Pay revalidates at authorization', () => {
     await session.onpaymentauthorized({ payment: { ...payment, billingContact: { postalCode: '44308' } } });
     assert.equal(ordersPosted().length, 0);
     assert.deepEqual(session.completed[0].errors.map((e) => e.contactField), ['addressLines']);
+  });
+
+  test('a corrected billing contact on the same session completes checkout once', async () => {
+    const { callbacks } = setup();
+    const pending = beginCheckoutSession(config, callbacks);
+    const sameSession = session;
+    await session.onpaymentauthorized({ payment: { ...payment, billingContact: { postalCode: '44308' } } });
+    assert.equal(session.completed[0].status, FakeApplePaySession.STATUS_FAILURE);
+
+    await session.onpaymentauthorized({ payment });
+    assert.equal(await pending, 'success');
+    assert.equal(session, sameSession, 'no new Apple Pay session');
+    assert.equal(ordersPosted().length, 1);
+    assert.equal(paymentsPosted().length, 1);
+    assert.equal(session.completed[1], FakeApplePaySession.STATUS_SUCCESS);
   });
 });
 
