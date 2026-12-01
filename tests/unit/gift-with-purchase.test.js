@@ -939,6 +939,42 @@ test('ended, disabled and other-country promotion prices are ignored', async () 
   assert.equal(gifts().length, 1);
 });
 
+test('an absolute promotion rule URL matches by its path', async () => {
+  cart.addItem({ ...paidItem, price: '80.00' });
+  await run([PROMOTION, sale('sale', 120, { path: `https://example.com${paidItem.path}` })]);
+  assert.equal(gifts().length, 1);
+});
+
+test('a promotion price applies through a countries list', async () => {
+  cart.addItem({ ...paidItem, price: '80.00' });
+  await run([PROMOTION, sale('sale', 120, {}, { country: undefined, countries: ['CA', 'US'] })]);
+  assert.equal(gifts().length, 1);
+});
+
+test('a promotion price is ignored when its countries list leaves out the store', async () => {
+  cart.addItem({ ...paidItem, price: '80.00' });
+  await run([PROMOTION, sale('sale', 120, {}, { country: undefined, countries: ['ca'] })]);
+  assert.equal(gifts().length, 0);
+});
+
+test('malformed promotion rules leave the cart price in place', async () => {
+  cart.addItem(paidItem);
+  await run([
+    PROMOTION,
+    sale('nan', 'n/a'),
+    sale('no-path', 50, { path: undefined }),
+    sale('object-path', 50, { path: { url: paidItem.path } }),
+    sale('bad-url', 50, { path: 'http://[' }),
+  ]);
+  assert.equal(gifts().length, 1);
+});
+
+test('variant promotion prices do not change the line price, as in the API', async () => {
+  cart.addItem(paidItem);
+  await run([PROMOTION, sale('sale', 150, { variants: { [paidItem.sku]: { sku: paidItem.sku, price: '50' } } })]);
+  assert.equal(gifts().length, 1);
+});
+
 test('a promotion price change asks the server again', async () => {
   mock.timers.reset();
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2030-01-01T23:59:00Z') });
