@@ -10,7 +10,11 @@ import assert from 'node:assert/strict';
 import paypal from '../../scripts/payments/paypal.js';
 import applePay, { beginCheckoutSession } from '../../scripts/payments/apple-pay.js';
 import { createOrder } from '../../scripts/commerce-api.js';
-import { createCheckedOrder, ORDER_REVIEW_REQUIRED } from '../../scripts/commerce/order-details.js';
+import {
+  createCheckedOrder,
+  ORDER_DETAILS_INVALID,
+  ORDER_REVIEW_REQUIRED,
+} from '../../scripts/commerce/order-details.js';
 import { initOrder } from '../../blocks/checkout/checkout-order.js';
 
 const ITEMS = [{
@@ -602,12 +606,12 @@ describe('estimate refresh at order creation', () => {
     email: 'jane@example.com',
   };
 
-  function setup(refreshedTotal) {
+  function setup(refreshedTotal, paymentMethod = 'paypal') {
     previewResponse = () => json({
       estimateToken: futureToken(), total: refreshedTotal, subtotal: refreshedTotal,
     });
     const state = { currentPreview: { total: '10.00' } };
-    const form = checkoutForm({ paymentMethod: 'paypal' });
+    const form = checkoutForm({ paymentMethod });
     const callbacks = initOrder(form, makeCart(), state, config, { errorGeneric: 'x' });
     return { state, callbacks, form };
   }
@@ -638,5 +642,45 @@ describe('estimate refresh at order creation', () => {
     body.estimateToken = 'expired';
     await callbacks.createOrder(body);
     assert.equal(ordersPosted().length, 1);
+  });
+
+  test('a form Apple Pay order whose refreshed total changed is not created', async () => {
+    const { callbacks, form } = setup('12.00', 'apple-pay');
+    const body = callbacks.buildOrderJSON(serialize(form));
+    assert.equal(body.paymentMethod, 'apple-pay');
+    body.estimateToken = 'expired';
+    await assert.rejects(callbacks.createOrder(body), { code: ORDER_REVIEW_REQUIRED });
+    assert.equal(ordersPosted().length, 0);
+  });
+});
+
+describe('form recovery from API field errors', () => {
+  function setup() {
+    orderResponse = () => json({
+      message: 'Invalid order',
+      errors: [
+        { path: '$.billing.city', message: 'invalid type' },
+        { path: '$.shipping.zip', message: 'invalid type' },
+        { path: '$.shipping.city', message: 'invalid type' },
+      ],
+    }, 400);
+    const form = checkoutForm({ paymentMethod: 'paypal', 'billing-city': 'Akron' });
+    // Billing is hidden while a wallet supplies it.
+    form.elements['billing-city'].closest = (sel) => (sel === '[hidden]' ? {} : null);
+    const state = { currentPreview: { total: '10.00' }, currentEstimateToken: ESTIMATE_TOKEN };
+    const callbacks = initOrder(form, makeCart(), state, config, { errorGeneric: 'x' });
+    return { form, callbacks };
+  }
+
+  test('focuses the first visible field the API rejected, skipping hidden ones', async () => {
+    const { form, callbacks } = setup();
+    const body = callbacks.buildOrderJSON(serialize(form));
+    await assert.rejects(callbacks.createOrder(body), (err) => (
+      err.code === ORDER_DETAILS_INVALID && /\(city, ZIP or postal code\)/.test(err.message)
+    ));
+    assert.equal(ordersPosted().length, 1, 'no retry');
+    assert.equal(form.elements['billing-city'].focused, undefined);
+    assert.equal(form.elements['shipping-zip'].focused, true);
+    assert.equal(form.elements['shipping-city'].focused, undefined);
   });
 });
