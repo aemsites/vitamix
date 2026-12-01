@@ -38,8 +38,8 @@ const MESSAGES = {
 // So the exclusion is narrow and specific: accented/diacritic letters, not
 // non-ASCII as a class.
 const NAME_RE = /^[A-Za-z][A-Za-z '’-]*$/;
-// Basic email
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Same pattern the order API accepts
+const EMAIL_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
 /**
  * Strict NANP phone check (shared with the account forms): strip non-digits,

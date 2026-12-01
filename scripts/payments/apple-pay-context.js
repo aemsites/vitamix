@@ -1,4 +1,6 @@
 import { getExpressCheckoutContext, buildExpressOrderPayload } from '../checkout-context.js';
+import { normalizeEmail } from '../commerce/order-details.js';
+import { applePayContactAddress } from './wallet-details.js';
 
 export const APPLE_PAY_CART_CONTEXT = getExpressCheckoutContext('apple-pay', 'cart');
 
@@ -69,27 +71,15 @@ export function buildApplePayExpressOrderPayload(params) {
     customerTimezone,
   } = params;
   const contact = payment.shippingContact;
-  const shippingAddr = {
-    name: `${contact.givenName} ${contact.familyName}`.trim(),
-    address1: (contact.addressLines || [])[0] || '',
-    address2: (contact.addressLines || [])[1] || '',
-    city: contact.locality,
-    state: contact.administrativeArea,
-    zip: contact.postalCode,
-    // Billing uses this object verbatim (shipping overrides country/state/zip
-    // from the previewed payload). Fall back to the previewed store country so
-    // billing.country is never missing (AddressSchema requires it).
-    country: contact.countryCode?.toLowerCase() || estimatePayload?.country,
-    phone: contact.phoneNumber || '',
-    email: contact.emailAddress || '',
-  };
+  // Billing reuses this address, so country falls back to the previewed store country.
+  const shippingAddr = applePayContactAddress(contact, estimatePayload?.country);
 
   return buildExpressOrderPayload(estimatePayload, {
     customer: {
-      firstName: contact.givenName || '',
-      lastName: contact.familyName || '',
-      email: customerEmail,
-      phone: contact.phoneNumber || '',
+      firstName: String(contact.givenName ?? '').trim(),
+      lastName: String(contact.familyName ?? '').trim(),
+      email: normalizeEmail(customerEmail),
+      phone: shippingAddr.phone,
     },
     shipping: shippingAddr,
     billing: shippingAddr,

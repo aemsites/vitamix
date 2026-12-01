@@ -126,7 +126,7 @@ export async function updatePreview(form, cart, state, config) {
   if (!state.selectedShippingMethodId) return;
 
   const data = new FormData(form);
-  const email = data.get('email') || '';
+  const email = String(data.get('email') ?? '').trim();
   const firstName = data.get('shipping-firstname') || '';
   const lastName = data.get('shipping-lastname') || '';
   const locale = config.getLocale();
