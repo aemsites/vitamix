@@ -13,7 +13,7 @@ function el(tag) {
     className: '',
     hidden: false,
     textContent: '',
-    innerHTML: '',
+    set innerHTML(v) { this.children = []; },
     append(...c) { this.children.push(...c); },
     appendChild(c) { this.children.push(c); return c; },
     setAttribute() {},
@@ -70,8 +70,13 @@ test('pills render as applied without a status, and again once the code applies'
   assert.equal(pills(container)[0].className, 'coupon-pill');
 
   updateAffiliateStatus([{ code: 'IDME10', status: 'rejected_not_combinable' }]);
+  renderCouponPills(container, getAutoCoupons(), () => {}, strings);
+  assert.equal(pills(container).length, 1);
+  assert.equal(pills(container)[0].className, 'coupon-pill coupon-pill-ineligible');
+
   updateAffiliateStatus([{ code: 'IDME10', status: 'applied' }]);
   renderCouponPills(container, getAutoCoupons(), () => {}, strings);
+  assert.equal(pills(container).length, 1);
   assert.equal(pills(container)[0].className, 'coupon-pill');
 });
 
