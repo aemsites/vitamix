@@ -14,7 +14,8 @@
  *
  * Triggers (wired by `initGWP` and by the cart/checkout blocks):
  *   - `loadLazy` if the cart already has items (restored from localStorage)
- *   - Every `cart:change` event (refetches only on `add`)
+ *   - Every `cart:change` event (refetches only on `add`), except `sync` from
+ *     another tab, which has already settled its gifts
  *   - Decoration of the cart and checkout blocks
  *   - Order previews (`ensureGWPReconciled`)
  *
@@ -294,22 +295,31 @@ const KNOWN_CONDITIONS = new Set([
 ]);
 const CATEGORY_CONDITIONS = ['includedCategories', 'excludedCategories', 'disqualifyingCategories'];
 
+const storedPrice = (item) => parseFloat(item.price);
+
 /**
  * Whether a promotion's `conditions` are met by the cart lines.
  *
  * @param {Object} conditions
  * @param {Object[]} items cart items
  * @param {(item: Object) => string[]|null} [getCategories]
+ * @param {(item: Object) => number} [unitPrice] price a line counts at
+ *   (default: the stored cart price)
  * @returns {boolean}
  */
-export function conditionsMet(conditions, items, getCategories = lineCategories) {
+export function conditionsMet(
+  conditions,
+  items,
+  getCategories = lineCategories,
+  unitPrice = storedPrice,
+) {
   if (!conditions || typeof conditions !== 'object') return false;
   if (Object.keys(conditions).some((key) => !KNOWN_CONDITIONS.has(key))) return false;
-  const paidLines = items.filter(isPaidLine);
+  const paidLines = items.filter((item) => isPaidLine(item) && unitPrice(item) > 0);
   if (isDisqualified(conditions, paidLines, getCategories)) return false;
   const inScope = paidLines.filter((item) => isLineInScope(conditions, item, getCategories(item)));
   if (!inScope.length) return false;
-  const subtotal = inScope.reduce((acc, item) => acc + item.quantity * parseFloat(item.price), 0);
+  const subtotal = inScope.reduce((acc, item) => acc + item.quantity * unitPrice(item), 0);
   const minimum = parseFloat(conditions.minimumSubtotal);
   return Math.round(subtotal * 100) / 100 >= (Number.isFinite(minimum) ? minimum : 0);
 }
@@ -320,6 +330,38 @@ function getActivePromotions(payload, now) {
   return asList(payload?.promotions).filter((promotion) => promotion?.conditions
     && promotionAppliesToLocale(promotion, locale)
     && asList(promotion.rules).some((rule) => rule?.path && ruleIsActive(rule, now)));
+}
+
+function rulePath(path) {
+  try {
+    return path.startsWith('http') ? new URL(path).pathname : path;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Prices lines as the API does: lowest active catalog promotion price, else the cart price.
+ *
+ * @param {Object} payload rules payload
+ * @param {Date} now
+ * @returns {(item: Object) => number}
+ */
+function linePricer(payload, now) {
+  const locale = getConfig().getLocale();
+  const prices = new Map();
+  asList(payload?.promotions).forEach((promotion) => {
+    if (!promotion || promotion.conditions) return;
+    if ((promotion.country || promotion.countries)
+      && !promotionAppliesToLocale(promotion, locale)) return;
+    asList(promotion.rules).forEach((rule) => {
+      const price = parseFloat(rule?.price);
+      const path = typeof rule?.path === 'string' ? rulePath(rule.path) : '';
+      if (!path || !Number.isFinite(price) || !ruleIsActive(rule, now)) return;
+      if (!prices.has(path) || price < prices.get(path)) prices.set(path, price);
+    });
+  });
+  return (item) => prices.get(itemPath(item)) ?? storedPrice(item);
 }
 
 /**
@@ -337,10 +379,10 @@ function isCommercialCart(currentCart) {
  * Returns the set of GWP rules that should currently be applied, keyed by
  * `${promotionId}::${rule.path}`. Each value is `{ promotion, rule }`.
  */
-function computeApplicableRules(promotions, items, now) {
+function computeApplicableRules(promotions, items, now, unitPrice = storedPrice) {
   const applicable = new Map();
   promotions.forEach((promotion) => {
-    if (!conditionsMet(promotion.conditions, items)) return;
+    if (!conditionsMet(promotion.conditions, items, lineCategories, unitPrice)) return;
     promotion.rules.forEach((rule) => {
       if (!rule?.path || !ruleIsActive(rule, now)) return;
       applicable.set(`${promotion.id}::${rule.path}`, { promotion, rule });
@@ -549,19 +591,25 @@ let reconcileTimer = null;
 let reconcileInflight = null;
 
 /** Identifies the paid lines and the active promotion rules a server answer was for. */
-function checkSignature(promotions, items, now) {
+function checkSignature(promotions, items, now, unitPrice = storedPrice) {
   return JSON.stringify([
     clockKey(),
     promotions.map((p) => [p.id, asList(p.rules)
       .filter((r) => r?.path && ruleIsActive(r, now)).map((r) => r.path)]),
-    items.filter(isPaidLine)
-      .map((item) => [itemPath(item), item.sku, item.quantity, String(item.price)]),
+    items.filter(isPaidLine).map((item) => [
+      itemPath(item), item.sku, item.quantity, String(item.price), unitPrice(item),
+    ]),
   ]);
 }
 
 function currentSignature(payload) {
   const now = getNow();
-  return checkSignature(getActivePromotions(payload, now), cart.items, now);
+  return checkSignature(
+    getActivePromotions(payload, now),
+    cart.items,
+    now,
+    linePricer(payload, now),
+  );
 }
 
 function checkFailed(payload, signature) {
@@ -649,11 +697,12 @@ async function applyOnce() {
   if (promotions.some((p) => CATEGORY_CONDITIONS.some((k) => asList(p.conditions[k]).length))) {
     await ensureLineCategories(cart.items);
   }
-  const signature = checkSignature(promotions, cart.items, now);
+  const unitPrice = linePricer(payload, now);
+  const signature = checkSignature(promotions, cart.items, now, unitPrice);
   const server = serverResultFor(payload, signature);
   const applicable = server
     ? applicableFromGrants(promotions, server.grants, now)
-    : computeApplicableRules(promotions, cart.items, now);
+    : computeApplicableRules(promotions, cart.items, now, unitPrice);
   await applyGifts(applicable);
 
   if (!server && !checkFailed(payload, signature) && needsServer(payload, promotions)) {
@@ -804,9 +853,10 @@ export function initGWP() {
   // Trigger on every cart mutation. Only `add` and `restore` refresh the
   // rules cache (the rule set itself doesn't change as items get edited);
   // every action re-evaluates so qty changes can apply/unapply gifts.
+  // `sync` comes from another tab, which has already settled its gifts.
   document.addEventListener('cart:change', async (event) => {
-    if (isApplyingGWP) return;
     const action = event.detail?.action;
+    if (isApplyingGWP || action === 'sync') return;
     if (action === 'add' || action === 'restore') {
       await ensurePriceRulesLoaded();
     }

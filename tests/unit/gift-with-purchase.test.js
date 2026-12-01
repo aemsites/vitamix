@@ -12,6 +12,7 @@ import cart from '../../scripts/cart.js';
 import { previewOrder } from '../../scripts/commerce-api.js';
 import {
   ensurePriceRulesLoaded, evaluateGWP, conditionsMet, reconcileWithServer, ensureGWPReconciled,
+  initGWP,
 } from '../../scripts/gift-with-purchase.js';
 import { getSimulationStatus } from '../../scripts/simulate-date.js';
 import { __resetScripts } from './mocks/scripts.mjs';
@@ -277,6 +278,13 @@ test('conditionsMet: disqualifiers beat everything', () => {
 test('conditionsMet: unknown categories fail closed for category disqualifiers', () => {
   assert.equal(conditionsMet({ disqualifyingCategories: ['commercial'] }, [BLENDER, UNKNOWN]), false);
   assert.equal(conditionsMet({ disqualifyingProducts: ['/p/x'] }, [BLENDER, UNKNOWN]), true);
+});
+
+test('conditionsMet: lines count at the given unit price', () => {
+  const at = (price) => () => price;
+  assert.equal(conditionsMet({ minimumSubtotal: 100 }, [BLENDER], undefined, at(90)), false);
+  assert.equal(conditionsMet({ minimumSubtotal: 100 }, [line('/p/x', 50)], undefined, at(120)), true);
+  assert.equal(conditionsMet({ minimumSubtotal: 0 }, [BLENDER], undefined, at(0)), false);
 });
 
 test('conditionsMet: unknown condition key fails closed', () => {
@@ -894,4 +902,123 @@ test('simulated date: the rules response reports whether the API applied it', as
   rules = { promotions: [], simulatedAt: '2030-06-05T00:00:00.000Z' };
   await ensurePriceRulesLoaded();
   assert.equal(getSimulationStatus(), true);
+});
+
+// --- catalog promotion prices -----------------------------------------------------
+
+const sale = (id, price, extra = {}, promotion = {}) => ({
+  id, country: 'us', rules: [{ path: paidItem.path, price: String(price), ...extra }], ...promotion,
+});
+
+test('the minimum counts a line at its catalog promotion price, not the cart price', async () => {
+  cart.addItem({ ...paidItem, price: '80.00' });
+  await run([PROMOTION, sale('sale', 120)]);
+  assert.equal(gifts().length, 1);
+});
+
+test('a promotion price under the minimum keeps the gift out', async () => {
+  cart.addItem(paidItem);
+  await run([PROMOTION, sale('sale', 90)]);
+  assert.equal(gifts().length, 0);
+});
+
+test('the lowest active promotion price wins', async () => {
+  cart.addItem(paidItem);
+  await run([PROMOTION, sale('a', 120), sale('b', 90)]);
+  assert.equal(gifts().length, 0);
+});
+
+test('ended, disabled and other-country promotion prices are ignored', async () => {
+  cart.addItem(paidItem);
+  await run([
+    PROMOTION,
+    sale('ended', 50, { end: '2020-01-01T00:00:00Z' }),
+    sale('disabled', 50, { enabled: false }),
+    sale('ca', 50, {}, { country: 'ca' }),
+  ]);
+  assert.equal(gifts().length, 1);
+});
+
+test('an absolute promotion rule URL matches by its path', async () => {
+  cart.addItem({ ...paidItem, price: '80.00' });
+  await run([PROMOTION, sale('sale', 120, { path: `https://example.com${paidItem.path}` })]);
+  assert.equal(gifts().length, 1);
+});
+
+test('a promotion price applies through a countries list', async () => {
+  cart.addItem({ ...paidItem, price: '80.00' });
+  await run([PROMOTION, sale('sale', 120, {}, { country: undefined, countries: ['CA', 'US'] })]);
+  assert.equal(gifts().length, 1);
+});
+
+test('a promotion price is ignored when its countries list leaves out the store', async () => {
+  cart.addItem({ ...paidItem, price: '80.00' });
+  await run([PROMOTION, sale('sale', 120, {}, { country: undefined, countries: ['ca'] })]);
+  assert.equal(gifts().length, 0);
+});
+
+test('malformed promotion rules leave the cart price in place', async () => {
+  cart.addItem(paidItem);
+  await run([
+    PROMOTION,
+    sale('nan', 'n/a'),
+    sale('no-path', 50, { path: undefined }),
+    sale('object-path', 50, { path: { url: paidItem.path } }),
+    sale('bad-url', 50, { path: 'http://[' }),
+  ]);
+  assert.equal(gifts().length, 1);
+});
+
+test('variant promotion prices do not change the line price, as in the API', async () => {
+  cart.addItem(paidItem);
+  await run([PROMOTION, sale('sale', 150, { variants: { [paidItem.sku]: { sku: paidItem.sku, price: '50' } } })]);
+  assert.equal(gifts().length, 1);
+});
+
+test('a promotion price change asks the server again', async () => {
+  mock.timers.reset();
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2030-01-01T23:59:00Z') });
+  cart.addItem(paidItem);
+  await run([
+    PROMOTION,
+    sale('before', 120, { end: '2030-01-01T23:59:30Z' }),
+    sale('after', 90, { start: '2030-01-02T00:00:00Z' }),
+  ]);
+  estimate = grant();
+  await reconcileWithServer();
+  assert.equal(gifts().length, 1);
+  mock.timers.tick(2 * 60 * 1000);
+  estimate = { freeItems: [] };
+  await evaluateGWP();
+  assert.equal(gifts().length, 0);
+  mock.timers.tick(500);
+  await reconcileWithServer();
+  assert.equal(estimateCalls().length, 2);
+});
+
+// --- cart changes from other tabs ---------------------------------------------------
+
+const settle = async () => {
+  for (let i = 0; i < 10; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise((resolve) => { setImmediate(resolve); });
+  }
+};
+
+test('a cart change synced from another tab does not re-apply gifts', async () => {
+  const listeners = {};
+  document.addEventListener = (type, fn) => { listeners[type] = fn; };
+  try {
+    initGWP();
+  } finally {
+    delete document.addEventListener;
+  }
+  cart.addItem(paidItem);
+  await loadRules();
+  await listeners['cart:change']({ detail: { action: 'sync' } });
+  await settle();
+  assert.equal(gifts().length, 0);
+  await listeners['cart:change']({ detail: { action: 'update' } });
+  await settle();
+  assert.equal(gifts().length, 1);
 });
