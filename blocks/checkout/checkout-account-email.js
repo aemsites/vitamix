@@ -16,7 +16,7 @@ export function getAccountEmail() {
  * @returns {string}
  */
 export function resolveOrderEmail(formData) {
-  return getAccountEmail() || formData?.get?.('email') || '';
+  return getAccountEmail() || String(formData?.get?.('email') ?? '').trim();
 }
 
 /**

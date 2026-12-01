@@ -16,6 +16,13 @@ import { isEstimateExpiringSoon } from '../../scripts/estimate-token.js';
 import { getCouponRequestFields } from '../../scripts/commerce/coupon-state.js';
 import { previewWithPriceSync } from '../../scripts/commerce/price-correction.js';
 import { resolveOrderEmail, syncAccountEmail } from './checkout-account-email.js';
+import {
+  createCheckedOrder,
+  normalizeEmail,
+  ORDER_DETAILS_INVALID,
+  ORDER_REVIEW_REQUIRED,
+  orderReviewRequiredError,
+} from '../../scripts/commerce/order-details.js';
 
 export { validateLinkIntegrity, isEstimateExpiringSoon };
 
@@ -130,19 +137,63 @@ function confirmOrderEmail(form) {
 }
 
 /**
- * Builds the error thrown when a form-based order fails the submit-time email check.
+ * Builds the error thrown when a form-based order fails the submit-time check,
+ * using the first invalid field's message.
  * @param {HTMLFormElement} form
  * @param {Object} strings
  * @returns {Error}
  */
-function orderEmailError(form, strings) {
-  const message = (form.elements?.email && validateField(form.elements.email))
-    || strings.errorGeneric;
+function orderFormError(form, strings) {
+  const email = form.elements?.email;
+  const emailError = email && validateField(email);
+  const invalid = emailError ? email : [...(form.elements || [])].find((input) => (
+    ['INPUT', 'SELECT', 'TEXTAREA'].includes(input.tagName) && !input.disabled
+    && !['hidden', 'radio', 'checkbox'].includes(input.type)
+    && !input.closest?.('[hidden]') && validateField(input)));
+  const message = emailError || (invalid && validateField(invalid)) || strings.errorGeneric;
   const err = new Error(message);
   err.body = { message };
-  err.code = 'checkout-email-invalid';
+  err.code = emailError ? 'checkout-email-invalid' : ORDER_DETAILS_INVALID;
   return err;
 }
+
+// Checkout field names for order-body issues, so the shopper lands on the field to fix.
+const ISSUE_FIELDS = {
+  firstName: 'firstname',
+  lastName: 'lastname',
+  name: 'firstname',
+  address1: 'street-0',
+  city: 'city',
+  state: 'state',
+  zip: 'zip',
+};
+
+/**
+ * Focuses the first form field named by an order-details error.
+ * @param {HTMLFormElement} form
+ * @param {Array<{ section: string, field: string }>} issues
+ */
+function focusIssueField(form, issues = []) {
+  const names = issues.map(({ section, field }) => {
+    if (field === 'email') return 'email';
+    const prefix = section === 'billing' ? 'billing-' : 'shipping-';
+    return ISSUE_FIELDS[field] ? `${prefix}${ISSUE_FIELDS[field]}` : null;
+  }).filter(Boolean);
+  const input = names.map((name) => form.elements?.[name]).find((el) => el && !el.closest?.('[hidden]'));
+  input?.focus?.();
+}
+
+/**
+ * Whether the shopper already authorized a fixed amount for this order body.
+ * @param {Object} orderBody
+ * @param {boolean} isFormBody
+ * @returns {boolean}
+ */
+function hasAuthorizedAmount(orderBody, isFormBody) {
+  return !isFormBody || orderBody.paymentMethod === 'apple-pay';
+}
+
+const totalOf = (preview) => (preview ? parseFloat(preview.total).toFixed(2) : null);
 
 /**
  * Shows an error message inside the form.
@@ -175,7 +226,7 @@ function subscribeNewsletter(formData) {
   if (!formData.get('newsletter')) return;
 
   const { locale, language } = getLocaleAndLanguage();
-  const email = formData.get('email') || '';
+  const email = normalizeEmail(formData.get('email'));
   const firstName = formData.get('shipping-firstname') || '';
   const lastName = formData.get('shipping-lastname') || '';
 
@@ -256,11 +307,13 @@ export function initOrder(form, cart, state, config, strings) {
         throw new Error(integrity.error);
       }
 
+      const isFormBody = formOrderBodies.has(orderBody);
       // Proactively refresh the estimate token if it is expired or about to
       // expire (e.g. the customer idled on the checkout page). Re-calling
       // preview is invisible to the user; if totals changed we surface the
       // updated amounts via the returned preview state.
       if (isEstimateExpiringSoon(orderBody.estimateToken)) {
+        const authorizedTotal = totalOf(state.currentPreview);
         const refreshed = await previewWithPriceSync(
           callbacks.previewOrderDirect,
           () => ({ ...orderBody, items: cart.getItemsForAPI() }),
@@ -269,10 +322,14 @@ export function initOrder(form, cart, state, config, strings) {
         orderBody.items = cart.getItemsForAPI();
         // eslint-disable-next-line no-param-reassign
         orderBody.estimateToken = refreshed.estimateToken;
+        if (authorizedTotal && hasAuthorizedAmount(orderBody, isFormBody)
+          && totalOf(refreshed) !== authorizedTotal) {
+          throw orderReviewRequiredError(config.getLanguage());
+        }
       }
 
-      if (formOrderBodies.has(orderBody)) {
-        if (!confirmOrderEmail(form)) throw orderEmailError(form, strings);
+      if (isFormBody) {
+        if (!confirmOrderEmail(form)) throw orderFormError(form, strings);
         const previous = orderBody.customer?.email;
         const email = resolveOrderEmail({ get: () => form.elements.email.value });
         // eslint-disable-next-line no-param-reassign
@@ -285,9 +342,14 @@ export function initOrder(form, cart, state, config, strings) {
         });
       }
 
-      const result = await createOrder(orderBody);
-      subscribeNewsletter(new FormData(form));
-      return result;
+      try {
+        const result = await createCheckedOrder(orderBody, createOrder, config.getLanguage());
+        subscribeNewsletter(new FormData(form));
+        return result;
+      } catch (err) {
+        if (isFormBody && err?.code === ORDER_DETAILS_INVALID) focusIssueField(form, err.issues);
+        throw err;
+      }
     },
     initiatePayment: (...args) => initiatePayment(...args),
     showError: (msg) => showError(form, msg),
@@ -380,6 +442,9 @@ export function initOrder(form, cart, state, config, strings) {
           if (err.message === 'not-available') msg = 'Apple Pay is not available. Please try a different payment method.';
           if (err.message === 'no-preview') msg = 'Please complete your shipping information first.';
           if (err.message === 'recaptcha-blocked') msg = strings.errorRecaptcha;
+          if ([ORDER_DETAILS_INVALID, ORDER_REVIEW_REQUIRED, 'checkout-email-invalid'].includes(err.code)) {
+            msg = err.message;
+          }
           callbacks.showError(msg);
         } finally {
           submitBtn.disabled = false;
@@ -452,7 +517,7 @@ export function initOrder(form, cart, state, config, strings) {
       }
 
       try {
-        const createdOrder = await createOrder(orderBody);
+        const createdOrder = await createCheckedOrder(orderBody, createOrder, config.getLanguage());
         subscribeNewsletter(formData);
         saveCheckoutSession(email, cart, state.currentPreview, createdOrder.order ?? createdOrder);
 
@@ -490,11 +555,15 @@ export function initOrder(form, cart, state, config, strings) {
           if (submitTextEl) submitTextEl.textContent = strings.continueToPayment;
         }
       } catch (err) {
-        logOperation('checkout-failed', {
-          checkoutId: getCheckoutId(),
-          status: err?.status,
-          message: err?.body?.message || err?.message,
-        });
+        if (err?.code === ORDER_DETAILS_INVALID) {
+          focusIssueField(form, err.issues);
+        } else {
+          logOperation('checkout-failed', {
+            checkoutId: getCheckoutId(),
+            status: err?.status,
+            message: err?.body?.message || err?.message,
+          });
+        }
         let msg = err.body?.message || strings.errorGeneric;
         if (err?.errorHeader?.toLowerCase().includes('recaptcha')) {
           msg = strings.errorRecaptcha;

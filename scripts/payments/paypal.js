@@ -16,6 +16,16 @@ import {
   resolveExpressOutcome,
   withInitiateRetry,
 } from './paypal-review.js';
+import {
+  describeIssues,
+  findAddressIssues,
+  getOrderDetailMessages,
+  normalizeEmail,
+  ORDER_DETAILS_INVALID,
+  ORDER_REVIEW_REQUIRED,
+  walletAddressMatchesEstimate,
+} from '../commerce/order-details.js';
+import { payPalSessionAddress } from './wallet-details.js';
 
 let sdkLoadPromise = null;
 
@@ -307,25 +317,33 @@ export default {
             getLocaleAndLanguage(false, true).language,
             state.paypalSessionToken,
           );
+          const language = config.getLanguage();
+          const walletAddress = payPalSessionAddress(session);
+          const walletIssues = findAddressIssues(walletAddress, 'shipping');
+          if (walletIssues.length) {
+            callbacks.showError(describeIssues(walletIssues, language, 'PayPal'));
+            return;
+          }
+          const estimatePayload = state.currentEstimatePayload;
+          const selectedOptionId = session.selectedOptionId ?? estimatePayload.shippingMethod?.id;
+          if (!walletAddressMatchesEstimate(estimatePayload, walletAddress)
+            || String(selectedOptionId) !== String(estimatePayload.shippingMethod?.id)) {
+            callbacks.showError(getOrderDetailMessages(language).reviewRequired);
+            return;
+          }
           const customerTimezone = getCustomerTimezone();
           // When signed in, the order owner is the commerce account. PayPal may
           // return a different payer email, which remains on billing/shipping.
-          const accountEmail = isLoggedIn() ? getUser()?.email : '';
-          const customerEmail = accountEmail || session.payer.email || '';
-          const fullName = `${session.payer.firstName} ${session.payer.lastName}`.trim();
-          const walletAddress = {
-            name: fullName,
-            ...session.shippingAddress,
-            email: session.payer.email,
-          };
+          const accountEmail = isLoggedIn() ? normalizeEmail(getUser()?.email) : '';
+          const customerEmail = accountEmail || walletAddress.email;
           // Replay the exact payload that minted the estimate token (items,
           // selectedOptions, shippingMethod, coupon, checkout context) and
           // overlay only the wallet-provided identity + token. This keeps the
           // order body consistent with the token's payloadHash by construction.
-          const orderBody = buildExpressOrderPayload(state.currentEstimatePayload, {
+          const orderBody = buildExpressOrderPayload(estimatePayload, {
             customer: {
-              firstName: session.payer.firstName,
-              lastName: session.payer.lastName,
+              firstName: String(session.payer?.firstName ?? '').trim(),
+              lastName: String(session.payer?.lastName ?? '').trim(),
               email: customerEmail,
               phone: '',
             },
@@ -380,6 +398,17 @@ export default {
             ));
           }
         } catch (err) {
+          if (err?.code === ORDER_DETAILS_INVALID) {
+            const language = callbacks.getConfig().getLanguage();
+            // Account-email issues are fixed on the site, everything else in PayPal.
+            const inWallet = !isLoggedIn() || err.issues.every((i) => i.section !== 'customer');
+            callbacks.showError(inWallet ? describeIssues(err.issues, language, 'PayPal') : err.message);
+            return;
+          }
+          if (err?.code === ORDER_REVIEW_REQUIRED) {
+            callbacks.showError(err.message);
+            return;
+          }
           callbacks.showError(err?.errorHeader?.toLowerCase().includes('recaptcha')
             ? callbacks.strings.errorRecaptcha
             : 'PayPal payment failed. Please try again.');
@@ -444,7 +473,7 @@ export default {
         const orderBody = callbacks.buildOrderJSON(formData);
         createdOrder = await callbacks.createOrder(orderBody);
         callbacks.saveCheckoutSession(
-          orderBody.customer?.email || formData.get('email') || '',
+          orderBody.customer?.email || normalizeEmail(formData.get('email')),
           callbacks.getCart(),
           callbacks.getState().currentPreview,
           createdOrder.order ?? createdOrder,

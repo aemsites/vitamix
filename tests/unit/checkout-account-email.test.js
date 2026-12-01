@@ -334,7 +334,21 @@ describe('checkout account email', () => {
 
     test('express wallet payloads are not checked against the form', async () => {
       const { callbacks, posted } = setup();
-      await callbacks.createOrder({ items: [], customer: { email: 'wallet@example.com' } });
+      const address = {
+        name: 'Jane Doe',
+        address1: '1 Main St',
+        city: 'Cleveland',
+        state: 'OH',
+        zip: '44114',
+        country: 'us',
+        email: 'wallet@example.com',
+      };
+      await callbacks.createOrder({
+        items: [],
+        customer: { firstName: 'Jane', lastName: 'Doe', email: 'wallet@example.com' },
+        shipping: address,
+        billing: address,
+      });
       const created = posted.find(({ url }) => url.endsWith('/orders'));
       assert.equal(created.body.customer.email, 'wallet@example.com');
     });
