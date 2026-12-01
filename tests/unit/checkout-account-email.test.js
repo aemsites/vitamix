@@ -1,4 +1,6 @@
-import { beforeEach, describe, test } from 'node:test';
+import {
+  after, before, beforeEach, describe, test,
+} from 'node:test';
 import assert from 'node:assert/strict';
 import {
   getAccountEmail,
@@ -7,7 +9,7 @@ import {
   watchAccountEmail,
 } from '../../blocks/checkout/checkout-account-email.js';
 import { AUTH_EVENT } from '../../scripts/auth-api.js';
-import { buildOrderJSON } from '../../blocks/checkout/checkout-order.js';
+import { buildOrderJSON, initOrder } from '../../blocks/checkout/checkout-order.js';
 import { restoreFormState, saveFormState } from '../../blocks/checkout/checkout-session-state.js';
 import { populateDefaultShippingAddress } from '../../blocks/checkout/checkout-customer-address.js';
 import { buildApplePayExpressOrderPayload } from '../../scripts/payments/apple-pay-context.js';
@@ -47,7 +49,9 @@ function fakeInput(name, value = '') {
     value,
     readOnly: false,
     disabled: false,
+    required: name !== 'shipping-street-1',
     closest: () => null,
+    focus() {},
     removeAttribute() {},
   });
 }
@@ -69,6 +73,8 @@ function checkoutForm(values = {}) {
   const elements = Object.fromEntries(inputs.map((input) => [input.name, input]));
   const form = {
     elements: Object.assign(inputs, elements),
+    dataset: {},
+    querySelectorAll: () => inputs,
     querySelector(selector) {
       if (selector === '[name="billing-choice"]:checked') return { value: 'same' };
       return null;
@@ -266,5 +272,71 @@ describe('checkout account email', () => {
     assert.equal(order.customer.email, 'account@example.com');
     assert.equal(order.shipping.email, 'wallet@example.com');
     assert.equal(order.billing.email, 'wallet@example.com');
+  });
+
+  describe('submit-time check for form-based wallet orders', () => {
+    const FILLED = {
+      'shipping-firstname': 'Jane',
+      'shipping-lastname': 'Doe',
+      'shipping-street-0': '1 Main St',
+      'shipping-city': 'Cleveland',
+      'shipping-state': 'OH',
+      'shipping-zip': '44114',
+      'shipping-telephone': '2165550123',
+    };
+    const orderCart = { getItemsForAPI: () => [], clear() {} };
+    const strings = { errorGeneric: 'An error occurred.' };
+    const NodeFormData = globalThis.FormData;
+    before(() => {
+      // Browser FormData reads form controls; Node's can't take the fake form.
+      globalThis.FormData = function FormDataStub(form) { return serialize(form); };
+    });
+    after(() => { globalThis.FormData = NodeFormData; });
+
+    function setup() {
+      const form = checkoutForm(FILLED);
+      const callbacks = initOrder(form, orderCart, {}, config, strings);
+      const posted = [];
+      globalThis.__setFetchMock(async (url, init) => {
+        posted.push({ url, body: JSON.parse(init.body) });
+        return new Response(JSON.stringify({ order: { id: 'order-1' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      });
+      return { form, callbacks, posted };
+    }
+
+    test('sign-out while a step is pending stops the order', async () => {
+      signIn('account@example.com');
+      const { form, callbacks, posted } = setup();
+      const orderBody = callbacks.buildOrderJSON(serialize(form));
+      assert.equal(orderBody.customer.email, 'account@example.com');
+
+      signOut();
+      await assert.rejects(callbacks.createOrder(orderBody), { code: 'checkout-email-invalid' });
+      assert.equal(form.elements.email.value, '');
+      assert.equal(posted.filter(({ url }) => url.endsWith('/orders')).length, 0);
+    });
+
+    test('an account switch while a step is pending orders with the new account', async () => {
+      signIn('first@example.com');
+      const { form, callbacks, posted } = setup();
+      const orderBody = callbacks.buildOrderJSON(serialize(form));
+
+      signIn('second@example.com');
+      await callbacks.createOrder(orderBody);
+      const created = posted.find(({ url }) => url.endsWith('/orders'));
+      assert.equal(created.body.customer.email, 'second@example.com');
+      assert.equal(created.body.shipping.email, 'second@example.com');
+      assert.equal(form.elements.email.value, 'second@example.com');
+    });
+
+    test('express wallet payloads are not checked against the form', async () => {
+      const { callbacks, posted } = setup();
+      await callbacks.createOrder({ items: [], customer: { email: 'wallet@example.com' } });
+      const created = posted.find(({ url }) => url.endsWith('/orders'));
+      assert.equal(created.body.customer.email, 'wallet@example.com');
+    });
   });
 });

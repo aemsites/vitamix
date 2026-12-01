@@ -8,7 +8,7 @@ import { collectAddress } from './checkout-address.js';
 import { updatePreview } from './checkout-shipping.js';
 import { FORMS_ENDPOINT, getLocaleAndLanguage } from '../../scripts/scripts.js';
 import { validateLinkIntegrity } from './link-integrity.js';
-import { validateForm } from './checkout-validation.js';
+import { validateField, validateForm } from './checkout-validation.js';
 import { logOperation, getCheckoutId } from '../../scripts/operations-log.js';
 import resolvePaymentFailureMessage from '../../scripts/payment-failure.js';
 import { getStandardCheckoutContext } from '../../scripts/checkout-context.js';
@@ -119,6 +119,32 @@ export function buildOrderJSON(formData, form, cart, state, config) {
 }
 
 /**
+ * Re-checks the email against the current session right before an order is created.
+ * Sign-out, expiry or an account switch can happen while earlier submit steps are pending.
+ * @param {HTMLFormElement} form
+ * @returns {boolean} whether the form, including the email, is still valid
+ */
+function confirmOrderEmail(form) {
+  syncAccountEmail(form);
+  return validateForm(form);
+}
+
+/**
+ * Builds the error thrown when a form-based order fails the submit-time email check.
+ * @param {HTMLFormElement} form
+ * @param {Object} strings
+ * @returns {Error}
+ */
+function orderEmailError(form, strings) {
+  const message = (form.elements?.email && validateField(form.elements.email))
+    || strings.errorGeneric;
+  const err = new Error(message);
+  err.body = { message };
+  err.code = 'checkout-email-invalid';
+  return err;
+}
+
+/**
  * Shows an error message inside the form.
  * @param {HTMLFormElement} form
  * @param {string} message
@@ -184,6 +210,8 @@ function subscribeNewsletter(formData) {
  * @returns {Object} callbacks
  */
 export function initOrder(form, cart, state, config, strings) {
+  // Order bodies built from the checkout form, as opposed to wallet express payloads.
+  const formOrderBodies = new WeakSet();
   const callbacks = {
     expressEntryPoint: 'checkout',
     getCart: () => cart,
@@ -212,7 +240,11 @@ export function initOrder(form, cart, state, config, strings) {
       state.currentPreview = result;
       return result;
     },
-    buildOrderJSON: (formData) => buildOrderJSON(formData, form, cart, state, config),
+    buildOrderJSON: (formData) => {
+      const orderBody = buildOrderJSON(formData, form, cart, state, config);
+      formOrderBodies.add(orderBody);
+      return orderBody;
+    },
     saveCheckoutSession: (email, c, preview, order) => (
       saveCheckoutSession(email, c, preview, order)
     ),
@@ -237,6 +269,20 @@ export function initOrder(form, cart, state, config, strings) {
         orderBody.items = cart.getItemsForAPI();
         // eslint-disable-next-line no-param-reassign
         orderBody.estimateToken = refreshed.estimateToken;
+      }
+
+      if (formOrderBodies.has(orderBody)) {
+        if (!confirmOrderEmail(form)) throw orderEmailError(form, strings);
+        const previous = orderBody.customer?.email;
+        const email = resolveOrderEmail({ get: () => form.elements.email.value });
+        // eslint-disable-next-line no-param-reassign
+        orderBody.customer = { ...orderBody.customer, email };
+        ['shipping', 'billing'].forEach((key) => {
+          if (orderBody[key]?.email === previous) {
+            // eslint-disable-next-line no-param-reassign
+            orderBody[key] = { ...orderBody[key], email };
+          }
+        });
       }
 
       const result = await createOrder(orderBody);
@@ -384,7 +430,12 @@ export function initOrder(form, cart, state, config, strings) {
         }
       }
 
-      syncAccountEmail(form);
+      if (!confirmOrderEmail(form)) {
+        submitBtn.disabled = false;
+        submitBtn.classList.remove('is-loading');
+        if (submitTextEl) submitTextEl.textContent = strings.continueToPayment;
+        return;
+      }
       const formData = new FormData(form);
       const orderBody = buildOrderJSON(formData, form, cart, state, config);
       const { email } = orderBody.customer;

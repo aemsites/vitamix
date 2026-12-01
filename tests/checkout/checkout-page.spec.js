@@ -1388,6 +1388,52 @@ test.describe('Edge Checkout Page', () => {
       expect(savedEmail).toBe(ACCOUNT_EMAIL);
     });
 
+    test('stops the order when the session ends while submit is pending', async ({ page }) => {
+      await seedCart(page);
+      await signIn(page);
+      let previews = 0;
+      const orderRequests = [];
+      await setupCheckoutMocks(page, {
+        // The first preview has no token, so submit previews again; sign out mid-request.
+        preview: async (route) => {
+          previews += 1;
+          if (previews > 1) {
+            await page.evaluate(() => {
+              localStorage.removeItem('auth_token');
+              localStorage.removeItem('auth_user');
+            });
+          }
+          const { estimateToken, ...withoutToken } = MOCK_PREVIEW;
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify(previews > 1 ? MOCK_PREVIEW : withoutToken),
+          });
+        },
+        createOrder: async (route) => {
+          if (route.request().method() === 'POST') orderRequests.push(route.request().postDataJSON());
+          await route.fulfill({ status: 500, body: '' });
+        },
+      });
+      await gotoCheckout(page, baseUrl);
+
+      const email = field(page, 'email');
+      await expect(email).toHaveValue(ACCOUNT_EMAIL, { timeout: 15000 });
+      await fillShipping(page);
+      await selectCreditCardAndWaitForPreview(page);
+
+      const submitPreview = page.waitForResponse((res) => res.url().includes('/orders/preview'));
+      await page.locator('.checkout-submit-btn').click();
+      await submitPreview;
+
+      await expect(email).toHaveValue('');
+      await expect(email).toBeEditable();
+      await expect(page.locator('.checkout-form .form-field:has([name="email"]) .field-error')).toBeVisible();
+      await expect(page.locator('.checkout-submit-btn')).toBeEnabled();
+      expect(previews).toBe(2);
+      expect(orderRequests).toHaveLength(0);
+    });
+
     test('follows sign-out and account switches from another tab', async ({ page, context }) => {
       await seedCart(page);
       await signIn(page);
