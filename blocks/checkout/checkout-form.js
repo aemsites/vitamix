@@ -506,7 +506,7 @@ export function initCollapse(section, opts = {}, strings = {}) {
     section.classList.add('is-collapsed');
   };
 
-  const expand = () => {
+  const expand = ({ focus = true } = {}) => {
     bar.hidden = true;
     section.classList.remove('is-collapsed');
     // Re-sync floating label state: browsers may not re-evaluate :placeholder-shown
@@ -521,13 +521,14 @@ export function initCollapse(section, opts = {}, strings = {}) {
     section.querySelectorAll('select').forEach((el) => {
       el.classList.toggle('has-value', !!el.value);
     });
+    if (!focus) return;
     const firstInput = section.querySelector(
       'input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]), select, textarea',
     );
     firstInput?.focus();
   };
 
-  editBtn.addEventListener('click', expand);
+  editBtn.addEventListener('click', () => expand());
 
   if (autoCollapse) {
     section.addEventListener('focusout', (e) => {

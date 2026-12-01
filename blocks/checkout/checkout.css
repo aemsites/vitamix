@@ -233,6 +233,11 @@ main > .section:has(.checkout-wrapper) {
   border-color: var(--commerce-input-border-focus);
 }
 
+.floating-label-field input[readonly] {
+  background: var(--commerce-color-surface);
+  color: var(--commerce-color-text-muted);
+}
+
 /* Suppress browser default red glow on empty required fields before validation */
 .floating-label-field input:invalid,
 .floating-label-field select:invalid,

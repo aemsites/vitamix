@@ -20,11 +20,12 @@ export function renderCouponPills(container, autoCoupons, onRemove, strings = {}
   container.innerHTML = '';
   container.hidden = autoCoupons.length === 0;
   let notice = null;
-  autoCoupons.forEach(({ code }) => {
+  autoCoupons.forEach(({ code, applied }) => {
     const affiliate = isAffiliateCode(code);
     const ineligible = affiliate && isAffiliateIneligible();
+    const notApplied = ineligible || applied === false;
     const pill = document.createElement('span');
-    pill.className = ineligible ? 'coupon-pill coupon-pill-ineligible' : 'coupon-pill';
+    pill.className = notApplied ? 'coupon-pill coupon-pill-ineligible' : 'coupon-pill';
 
     const label = document.createElement('span');
     label.className = 'coupon-pill-label';

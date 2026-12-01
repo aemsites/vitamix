@@ -29,7 +29,9 @@ function buildIDMeAuthUrl(callbackUrl) {
 
 // An affiliate coupon that does not apply to the cart keeps verification available.
 function hasIDMeCoupon() {
-  return getAutoCoupons().some((c) => !(isAffiliateCode(c.code) && isAffiliateIneligible()));
+  return getAutoCoupons().some((c) => !(
+    isAffiliateCode(c.code) && (c.applied === false || isAffiliateIneligible())
+  ));
 }
 
 export function syncIDMeVisibility() {
