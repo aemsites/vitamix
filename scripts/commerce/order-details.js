@@ -38,6 +38,7 @@ const MESSAGES = {
       zip: 'Please enter a valid ZIP or postal code.',
       email: 'Please enter a valid email address.',
     },
+    invalidField: 'Please check the {field}.',
     summary: 'Some checkout details are missing or invalid ({fields}). Please update them and try again.',
     walletSummary: '{wallet} did not provide complete checkout details ({fields}). Please update them in {wallet} and try again.',
     reviewRequired: 'Your shipping details or order total changed during checkout. Please review your order and try again.',
@@ -69,6 +70,7 @@ const MESSAGES = {
       zip: 'Veuillez entrer un code postal valide.',
       email: 'Veuillez entrer une adresse courriel valide.',
     },
+    invalidField: 'Veuillez vérifier le champ « {field} ».',
     summary: 'Certains renseignements sont manquants ou invalides ({fields}). Veuillez les mettre à jour et réessayer.',
     walletSummary: '{wallet} n’a pas fourni tous les renseignements requis ({fields}). Veuillez les mettre à jour dans {wallet} et réessayer.',
     reviewRequired: 'Vos renseignements de livraison ou le total de la commande ont changé pendant le paiement. Veuillez vérifier votre commande et réessayer.',
@@ -184,9 +186,11 @@ export function issueLabels(issues, language) {
  */
 export function issueMessage(issue, language) {
   const msgs = getOrderDetailMessages(language);
-  return (issue.reason === 'invalid' && msgs.invalid[issue.field])
-    || msgs.missing[issue.field]
-    || msgs.summary.replace('{fields}', issueLabels([issue], language).join(', '));
+  const [label] = issueLabels([issue], language);
+  if (issue.reason === 'invalid') {
+    return msgs.invalid[issue.field] || msgs.invalidField.replace('{field}', label);
+  }
+  return msgs.missing[issue.field] || msgs.summary.replace('{fields}', label);
 }
 
 /**

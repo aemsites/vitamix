@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { toApplePayErrors } from '../../scripts/payments/wallet-details.js';
 import {
   createCheckedOrder,
   describeIssues,
@@ -164,4 +165,18 @@ test('postal prefix and estimate matching follow the estimate token rules', () =
   assert.equal(walletAddressMatchesEstimate(estimate, { country: 'ca', state: 'QC', zip: 'L4G 1A1' }), false);
   assert.equal(walletAddressMatchesEstimate(estimate, { country: 'us', state: 'ON', zip: 'L4G 1A1' }), false);
   assert.equal(walletAddressMatchesEstimate(null, ADDRESS), false);
+});
+
+test('API-rejected filled fields ask the shopper to check the field, not to enter it', () => {
+  globalThis.window.ApplePayError = function ApplePayError(code, contactField, message) {
+    Object.assign(this, { code, contactField, message });
+  };
+  const [cityIssue] = issuesFromApiError({ status: 400, body: { errors: [{ path: '$.shipping.city' }] } });
+  assert.equal(issueMessage(cityIssue, 'en_us'), 'Please check the city.');
+  assert.equal(issueMessage(cityIssue, 'fr_ca'), 'Veuillez vérifier le champ « ville ».');
+  assert.equal(issueMessage({ field: 'city', reason: 'missing' }, 'en_us'), 'Please enter a city.');
+  assert.deepEqual(
+    toApplePayErrors([cityIssue], 'en_us').map(({ contactField, message }) => `${contactField}:${message}`),
+    ['locality:Please check the city.'],
+  );
 });
