@@ -4,7 +4,8 @@ export function saveFormState(form, locale) {
   try {
     const data = {};
     [...form.elements].forEach((el) => {
-      if (!el.name) return;
+      // Readonly values (the signed-in account email) come from the session, not saved state.
+      if (!el.name || el.readOnly) return;
       if (el.type === 'radio') {
         if (el.checked) data[el.name] = el.value;
       } else if (el.type === 'checkbox') {

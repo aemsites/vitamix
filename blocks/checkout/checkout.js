@@ -25,6 +25,7 @@ import {
   prefillDefaultShippingAddress,
   watchCustomerAddressPrefill,
 } from './checkout-customer-address.js';
+import { syncAccountEmail, watchAccountEmail } from './checkout-account-email.js';
 
 const ALL_PROVIDERS = [chase, applePay, paypal, affirm];
 
@@ -327,7 +328,7 @@ export default async function decorate(block) {
 
   // Section collapse — contact
   const contactSection = form.querySelector('.contact-section');
-  initCollapse(contactSection, {
+  const { collapse: collapseContact, expand: expandContact } = initCollapse(contactSection, {
     getIsValid: () => {
       const email = form.querySelector('[name="email"]');
       return !!email?.checkValidity() && email.value.trim() !== '';
@@ -429,6 +430,17 @@ export default async function decorate(block) {
       }
     } catch { /* ignore */ }
   })();
+
+  // Signed-in checkout uses the account email; restored or autofilled values can't replace it.
+  // Registered after the collapse restores so its first save keeps their saved flags.
+  watchAccountEmail(form, {
+    onChange: () => {
+      saveFormState(form, locale);
+      if (!contactSection.classList.contains('is-collapsed')) return;
+      if (form.elements.email.value) collapseContact();
+      else expandContact({ focus: false });
+    },
+  });
 
   const billingFieldsWrapper = billingSection.querySelector('.billing-fields-wrapper');
   billingFieldsWrapper?.addEventListener('focusout', async (e) => {
@@ -556,6 +568,7 @@ export default async function decorate(block) {
       }
       // decorate() doesn't re-run for bfcache hits — restore form data here
       restoreFormState(form, locale);
+      if (syncAccountEmail(form)) saveFormState(form, locale);
       // ...and re-trigger the estimate/preview chain for the restored address,
       // matching the initial-load path above.
       if (form.elements['shipping-state']?.value) {

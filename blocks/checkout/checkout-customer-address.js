@@ -72,7 +72,6 @@ export function populateDefaultShippingAddress(form, address, locale) {
 
   const fullName = String(address.name || '').trim().split(/\s+/);
   const values = {
-    email: address.email,
     'shipping-firstname': address.firstName || fullName.shift(),
     'shipping-lastname': address.lastName || fullName.join(' '),
     'shipping-street-0': address.address1,
