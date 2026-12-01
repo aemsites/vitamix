@@ -140,7 +140,7 @@ describe('checkout account email', () => {
     signOut();
     target.dispatch(AUTH_EVENT, { loggedIn: false, email: null });
     assert.equal(form.elements.email.readOnly, false);
-    assert.equal(form.elements.email.value, 'second@example.com');
+    assert.equal(form.elements.email.value, '', 'sign-out clears the account email');
     assert.equal(changes, 3);
 
     form.elements.email.value = 'guest@example.com';
@@ -169,10 +169,23 @@ describe('checkout account email', () => {
     saveFormState(form, 'us');
 
     assert.equal(form.elements.email.value, 'account@example.com');
-    assert.equal(
-      JSON.parse(sessionStorage.getItem('checkout_form_state_us')).email,
-      'account@example.com',
-    );
+    assert.equal(JSON.parse(sessionStorage.getItem('checkout_form_state_us')).email, undefined);
+  });
+
+  test('saved state never brings the account email back after sign-out', () => {
+    signIn('account@example.com');
+    const form = checkoutForm({ 'shipping-city': 'Cleveland' });
+    syncAccountEmail(form);
+    saveFormState(form, 'us');
+
+    signOut();
+    const reloaded = checkoutForm();
+    restoreFormState(reloaded, 'us');
+    syncAccountEmail(reloaded);
+
+    assert.equal(reloaded.elements.email.value, '');
+    assert.equal(reloaded.elements.email.readOnly, false);
+    assert.equal(reloaded.elements['shipping-city'].value, 'Cleveland');
   });
 
   test('saved-address prefill does not overwrite the account email', () => {
@@ -214,11 +227,12 @@ describe('checkout account email', () => {
     assert.equal(orderFor(form).customer.email, 'second@example.com');
     assert.equal(form.elements.email.value, 'second@example.com');
 
-    // Another tab signs out: the order becomes a guest order with the editable email.
+    // Another tab signs out: the field clears, so required-field validation stops submission.
     signOut();
     const order = orderFor(form);
     assert.equal(form.elements.email.readOnly, false);
-    assert.equal(order.customer.email, 'second@example.com');
+    assert.equal(form.elements.email.value, '');
+    assert.equal(order.customer.email, '');
   });
 
   test('expired sessions count as signed out', () => {

@@ -1414,7 +1414,7 @@ test.describe('Edge Checkout Page', () => {
         localStorage.removeItem('auth_user');
       });
       await expect(email).toBeEditable();
-      await expect(email).toHaveValue('qa-other@example.com');
+      await expect(email).toHaveValue('');
       await email.fill(TEST_EMAIL);
       await expect(email).toHaveValue(TEST_EMAIL);
     });

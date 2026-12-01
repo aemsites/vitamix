@@ -20,7 +20,7 @@ export function resolveOrderEmail(formData) {
 }
 
 /**
- * Fills and locks the email field for a signed-in account; unlocks it for guests.
+ * Fills and locks the email field for a signed-in account; clears and unlocks it on sign-out.
  * Uses `readonly`, not `disabled`, so the value stays in FormData.
  * @param {HTMLFormElement} form
  * @returns {boolean} whether the field value or lock state changed
@@ -36,7 +36,7 @@ export function syncAccountEmail(form) {
     input.readOnly = true;
     if (typeof input.closest === 'function') clearFieldError(input);
   } else if (readOnly) {
-    // Guest checkout keeps the last email, now editable.
+    input.value = '';
     input.readOnly = false;
   }
 
