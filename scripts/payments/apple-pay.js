@@ -15,6 +15,27 @@ import {
 import { expressPayloadMatchesCart } from '../checkout-context.js';
 import { getCouponRequestFields } from '../commerce/coupon-state.js';
 import { previewWithPriceSync } from '../commerce/price-correction.js';
+import {
+  findAddressIssues,
+  getOrderDetailMessages,
+  normalizeEmail,
+  ORDER_DETAILS_INVALID,
+  ORDER_REVIEW_REQUIRED,
+  orderReviewRequiredError,
+  walletAddressMatchesEstimate,
+} from '../commerce/order-details.js';
+import {
+  applePayContactAddress,
+  findApplePayBillingIssues,
+  toApplePayErrors,
+} from './wallet-details.js';
+
+// Errors the shopper fixes on the page; their messages name fields, never values.
+const CHECKOUT_FIELD_ERRORS = new Set([
+  ORDER_DETAILS_INVALID,
+  ORDER_REVIEW_REQUIRED,
+  'checkout-email-invalid',
+]);
 
 const APPLE_PAY_SDK_URL = 'https://applepay.cdn-apple.com/jsapi/1.latest/apple-pay-sdk.js';
 
@@ -184,28 +205,46 @@ function startExpressSession(btn, config, callbacks) {
     session.onpaymentauthorized = async (e) => {
       const { payment } = e;
       const contact = payment.shippingContact;
+      const failWithIssues = (issues) => session.completePayment({
+        status: window.ApplePaySession.STATUS_FAILURE,
+        errors: toApplePayErrors(issues, language),
+      });
       try {
         // Abort if the cart changed while the Apple Pay sheet was open: the
         // previewed snapshot no longer matches the live cart, so replaying it
         // would order stale items and the success path would clear the newly
         // changed cart.
-        if (!expressPayloadMatchesCart(
-          callbacks.getState().currentEstimatePayload,
-          cart.getItemsForAPI(),
-        )) {
+        const { currentEstimatePayload } = callbacks.getState();
+        if (!expressPayloadMatchesCart(currentEstimatePayload, cart.getItemsForAPI())) {
           session.completePayment(window.ApplePaySession.STATUS_FAILURE);
           callbacks.showError(callbacks.strings?.errorCartChanged
             || 'Your cart changed during checkout. Please review your cart and try again.');
           return;
         }
+        // The sheet stays open on field errors so the shopper can fix the contact and re-authorize.
+        const walletAddress = applePayContactAddress(contact, currentEstimatePayload.country);
+        const contactIssues = [
+          ...findAddressIssues(walletAddress, 'shipping'),
+          ...findApplePayBillingIssues(payment.billingContact),
+        ];
+        if (contactIssues.length) {
+          failWithIssues(contactIssues);
+          return;
+        }
+        if (!walletAddressMatchesEstimate(currentEstimatePayload, walletAddress)) {
+          session.completePayment(window.ApplePaySession.STATUS_FAILURE);
+          callbacks.showError(getOrderDetailMessages(language).reviewRequired);
+          return;
+        }
         // When the user is signed in, use their account email so the order is linked
         // to the right account. The Apple Pay contact email may differ from the
         // commerce account email, which causes assertEmail to reject the request.
-        const customerEmail = (isLoggedIn() && getUser()?.email) || contact.emailAddress || '';
+        const customerEmail = (isLoggedIn() && normalizeEmail(getUser()?.email))
+          || walletAddress.email;
         const customerTimezone = getCustomerTimezone();
         const orderBody = buildApplePayExpressOrderPayload({
           payment,
-          estimatePayload: callbacks.getState().currentEstimatePayload,
+          estimatePayload: currentEstimatePayload,
           estimateToken: callbacks.getState().currentEstimateToken,
           customerEmail,
           customerTimezone,
@@ -246,7 +285,21 @@ function startExpressSession(btn, config, callbacks) {
           ));
         }
       } catch (err) {
+        if (err?.code === ORDER_DETAILS_INVALID) {
+          // Account-email issues can't be fixed in the sheet.
+          const walletIssues = err.issues
+            .filter((i) => i.section !== 'customer' || !isLoggedIn())
+            .map((i) => (i.section === 'billing' ? { ...i, section: 'shipping' } : i));
+          if (walletIssues.length === err.issues.length) {
+            failWithIssues(walletIssues);
+            return;
+          }
+        }
         session.completePayment(window.ApplePaySession.STATUS_FAILURE);
+        if (CHECKOUT_FIELD_ERRORS.has(err?.code)) {
+          callbacks.showError(err.message);
+          return;
+        }
         logOperation('checkout-failed', {
           checkoutId: getCheckoutId(),
           provider: 'apple-pay',
@@ -327,9 +380,24 @@ export function beginCheckoutSession(config, callbacks) {
 
     session.oncancel = () => resolve('cancel');
 
+    const authorizedTotal = request.total.amount;
+
     session.onpaymentauthorized = async (e) => {
       const formData = callbacks.getFormData();
       try {
+        const billingIssues = findApplePayBillingIssues(e.payment.billingContact);
+        if (billingIssues.length) {
+          session.completePayment({
+            status: window.ApplePaySession.STATUS_FAILURE,
+            errors: toApplePayErrors(billingIssues, language),
+          });
+          return;
+        }
+        // The amount the shopper authorized must still be the previewed total.
+        const { currentPreview } = callbacks.getState();
+        if (!currentPreview || parseFloat(currentPreview.total).toFixed(2) !== authorizedTotal) {
+          throw orderReviewRequiredError(language);
+        }
         const orderBody = callbacks.buildOrderJSON(formData);
         const createdOrder = await callbacks.createOrder(orderBody);
 
@@ -348,7 +416,7 @@ export function beginCheckoutSession(config, callbacks) {
 
         if (result.status === 'completed') {
           session.completePayment(window.ApplePaySession.STATUS_SUCCESS);
-          const email = orderBody.customer?.email || formData.get('email') || '';
+          const email = orderBody.customer?.email || normalizeEmail(formData.get('email'));
           const cart = callbacks.getCart();
           const preview = callbacks.getState().currentPreview;
           callbacks.saveCheckoutSession?.(email, cart, preview, createdOrder.order ?? createdOrder);
@@ -371,6 +439,10 @@ export function beginCheckoutSession(config, callbacks) {
         }
       } catch (err) {
         session.completePayment(window.ApplePaySession.STATUS_FAILURE);
+        if (CHECKOUT_FIELD_ERRORS.has(err?.code)) {
+          reject(err);
+          return;
+        }
         logOperation('checkout-failed', {
           checkoutId: getCheckoutId(),
           provider: 'apple-pay',

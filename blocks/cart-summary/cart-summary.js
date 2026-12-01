@@ -10,6 +10,7 @@ import paypal from '../../scripts/payments/paypal.js';
 import { getActiveProviders } from '../checkout/checkout-payment.js';
 import { initIDMe, syncIDMeVisibility } from '../../scripts/commerce/idme.js';
 import { getLocaleAndLanguage } from '../../scripts/scripts.js';
+import { createCheckedOrder } from '../../scripts/commerce/order-details.js';
 import {
   getCoupons, getManualCoupon, getAutoCoupons, setManualCoupon, removeCoupon,
   getCouponRequestFields, clearCoupons, getCouponErrorCode, updateAffiliateStatus,
@@ -485,7 +486,7 @@ export default async function decorate(block) {
         throw err;
       }
     },
-    createOrder: (orderBody) => createOrder(orderBody),
+    createOrder: (orderBody) => createCheckedOrder(orderBody, createOrder, config.getLanguage()),
     initiatePayment: (...args) => initiatePayment(...args),
     // Persist the checkout session so the order-review page (express review
     // flow) can resolve the order via getOrder + the email proof. The express
