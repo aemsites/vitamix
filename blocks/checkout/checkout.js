@@ -328,21 +328,13 @@ export default async function decorate(block) {
 
   // Section collapse — contact
   const contactSection = form.querySelector('.contact-section');
-  const { collapse: collapseContact } = initCollapse(contactSection, {
+  const { collapse: collapseContact, expand: expandContact } = initCollapse(contactSection, {
     getIsValid: () => {
       const email = form.querySelector('[name="email"]');
       return !!email?.checkValidity() && email.value.trim() !== '';
     },
     getSummary: () => form.querySelector('[name="email"]')?.value || '',
   }, strings);
-
-  // Signed-in checkout uses the account email; restored or autofilled values can't replace it.
-  watchAccountEmail(form, {
-    onChange: () => {
-      saveFormState(form, locale);
-      if (contactSection.classList.contains('is-collapsed')) collapseContact();
-    },
-  });
 
   // Section collapse — shipping address
   // autoCollapse is disabled so focusout triggers address validation before collapsing.
@@ -438,6 +430,17 @@ export default async function decorate(block) {
       }
     } catch { /* ignore */ }
   })();
+
+  // Signed-in checkout uses the account email; restored or autofilled values can't replace it.
+  // Registered after the collapse restores so its first save keeps their saved flags.
+  watchAccountEmail(form, {
+    onChange: () => {
+      saveFormState(form, locale);
+      if (!contactSection.classList.contains('is-collapsed')) return;
+      if (form.elements.email.value) collapseContact();
+      else expandContact({ focus: false });
+    },
+  });
 
   const billingFieldsWrapper = billingSection.querySelector('.billing-fields-wrapper');
   billingFieldsWrapper?.addEventListener('focusout', async (e) => {

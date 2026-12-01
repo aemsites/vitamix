@@ -1388,6 +1388,64 @@ test.describe('Edge Checkout Page', () => {
       expect(savedEmail).toBe(ACCOUNT_EMAIL);
     });
 
+    test('keeps saved collapsed address sections on a signed-in reload', async ({ page }) => {
+      await seedCart(page);
+      await signIn(page);
+      await page.addInitScript((address) => {
+        if (sessionStorage.getItem('checkout_form_state_us')) return;
+        sessionStorage.setItem('checkout_form_state_us', JSON.stringify({
+          'shipping-firstname': address.firstName,
+          'shipping-lastname': address.lastName,
+          'shipping-street-0': address.street,
+          'shipping-city': address.city,
+          'shipping-state': address.state,
+          'shipping-zip': address.zip,
+          'shipping-telephone': address.phone,
+          'billing-choice': 'same',
+          shippingCollapsed: true,
+          billingCollapsed: true,
+        }));
+      }, VALID_ADDRESS);
+      await setupCheckoutMocks(page);
+      await gotoCheckout(page, baseUrl);
+
+      await expect(field(page, 'email')).toHaveValue(ACCOUNT_EMAIL, { timeout: 15000 });
+      await expect(page.locator('.checkout-form .shipping-address-section')).toHaveClass(/is-collapsed/);
+      await expect(page.locator('.checkout-form .billing-section')).toHaveClass(/is-collapsed/);
+      const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('checkout_form_state_us')));
+      expect(saved.shippingCollapsed).toBe(true);
+      expect(saved.billingCollapsed).toBe(true);
+    });
+
+    test('expands a collapsed contact section when the session ends', async ({ page, context }) => {
+      await seedCart(page);
+      await signIn(page);
+      await setupCheckoutMocks(page);
+      await gotoCheckout(page, baseUrl);
+
+      const email = field(page, 'email');
+      const contact = page.locator('.checkout-form .contact-section');
+      await expect(email).toHaveValue(ACCOUNT_EMAIL, { timeout: 15000 });
+      await email.click();
+      await field(page, 'shipping-firstname').click();
+      await expect(contact).toHaveClass(/is-collapsed/);
+      await expect(contact.locator('.section-summary-detail')).toHaveText(ACCOUNT_EMAIL);
+
+      const other = await context.newPage();
+      await other.route('**/*', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '' }));
+      await other.goto(`${baseUrl}/blank-auth-tab`);
+      await other.evaluate(() => {
+        localStorage.removeItem('auth_token');
+        localStorage.removeItem('auth_user');
+      });
+
+      await expect(contact).not.toHaveClass(/is-collapsed/);
+      await expect(contact.locator('.section-collapsed-bar')).toBeHidden();
+      await expect(email).toHaveValue('');
+      await expect(email).toBeEditable();
+      await expect(email).not.toBeFocused();
+    });
+
     test('stops the order when the session ends while submit is pending', async ({ page }) => {
       await seedCart(page);
       await signIn(page);
