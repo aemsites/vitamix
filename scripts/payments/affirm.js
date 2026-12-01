@@ -39,14 +39,13 @@ export default {
       }
 
       const formData = callbacks.getFormData();
-      const email = formData.get('email') || '';
 
       let createdOrder;
       try {
         const orderBody = callbacks.buildOrderJSON(formData);
         createdOrder = await callbacks.createOrder(orderBody);
         callbacks.saveCheckoutSession(
-          email,
+          orderBody.customer?.email || formData.get('email') || '',
           callbacks.getCart(),
           callbacks.getState().currentPreview,
           createdOrder.order ?? createdOrder,

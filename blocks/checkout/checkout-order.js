@@ -15,6 +15,7 @@ import { getStandardCheckoutContext } from '../../scripts/checkout-context.js';
 import { isEstimateExpiringSoon } from '../../scripts/estimate-token.js';
 import { getCouponRequestFields } from '../../scripts/commerce/coupon-state.js';
 import { previewWithPriceSync } from '../../scripts/commerce/price-correction.js';
+import { resolveOrderEmail, syncAccountEmail } from './checkout-account-email.js';
 
 export { validateLinkIntegrity, isEstimateExpiringSoon };
 
@@ -53,7 +54,7 @@ export function saveCheckoutSession(email, cart, preview, order) {
  * @returns {Object}
  */
 export function buildOrderJSON(formData, form, cart, state, config) {
-  const email = formData.get('email') || '';
+  const email = resolveOrderEmail(formData);
   const locale = config.getLocale();
   const language = config.getLanguage();
   const country = locale;
@@ -188,7 +189,10 @@ export function initOrder(form, cart, state, config, strings) {
     getCart: () => cart,
     getConfig: () => config,
     strings,
-    getFormData: () => new FormData(form),
+    getFormData: () => {
+      syncAccountEmail(form);
+      return new FormData(form);
+    },
     getState: () => state,
     updatePreview: () => updatePreview(form, cart, state, config),
     previewOrderDirect: async (body) => {
@@ -263,6 +267,8 @@ export function initOrder(form, cart, state, config, strings) {
       clearError(form);
       document.dispatchEvent(new CustomEvent('checkout:place-order-clicked'));
 
+      // Another tab may have signed in, out or switched accounts.
+      syncAccountEmail(form);
       if (!validateForm(form)) return;
 
       if (!state.shippingAddressValidated) {
@@ -378,9 +384,10 @@ export function initOrder(form, cart, state, config, strings) {
         }
       }
 
+      syncAccountEmail(form);
       const formData = new FormData(form);
-      const email = formData.get('email') || '';
       const orderBody = buildOrderJSON(formData, form, cart, state, config);
+      const { email } = orderBody.customer;
 
       const integrity = validateLinkIntegrity(orderBody.items || []);
       if (!integrity.valid) {

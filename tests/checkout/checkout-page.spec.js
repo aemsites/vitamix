@@ -1323,6 +1323,103 @@ test.describe('Edge Checkout Page', () => {
     });
   });
 
+  // ─── Signed-in checkout ──────────────────────────────────────────────────
+
+  test.describe('Signed-in checkout', () => {
+    const ACCOUNT_EMAIL = 'qa-account@example.com';
+
+    async function signIn(page, email = ACCOUNT_EMAIL) {
+      await page.addInitScript((accountEmail) => {
+        if (sessionStorage.getItem('checkout-test-signed-in')) return;
+        const exp = Math.floor(Date.now() / 1000) + 3600;
+        const payload = btoa(JSON.stringify({ exp })).replace(/=+$/, '');
+        localStorage.setItem('auth_token', `header.${payload}.signature`);
+        localStorage.setItem('auth_user', JSON.stringify({ email: accountEmail, roles: [] }));
+        sessionStorage.setItem('checkout-test-signed-in', 'true');
+      }, email);
+      // No saved addresses, so prefill leaves the form as entered.
+      await page.route('**/customers/**', (route) => route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([]),
+      }));
+    }
+
+    test('locks the email to the account and orders with it @cross-browser', async ({ page }) => {
+      await seedCart(page);
+      await signIn(page);
+      // A previous guest visit left a different email in the saved form state.
+      await page.addInitScript(() => {
+        if (sessionStorage.getItem('checkout_form_state_us')) return;
+        sessionStorage.setItem('checkout_form_state_us', JSON.stringify({ email: 'restored@example.com' }));
+      });
+      const requestLog = [];
+      await setupCheckoutMocks(page, {
+        createOrder: async (route) => {
+          if (route.request().method() !== 'POST') {
+            await route.continue();
+            return;
+          }
+          const body = route.request().postDataJSON();
+          requestLog.push(body);
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ order: { id: MOCK_ORDER_ID, customer: body.customer } }),
+          });
+        },
+      });
+      await gotoCheckout(page, baseUrl);
+
+      const email = field(page, 'email');
+      await expect(email).toHaveValue(ACCOUNT_EMAIL, { timeout: 15000 });
+      await expect(email).toHaveAttribute('readonly', '');
+      await expect(email).not.toBeDisabled();
+      await expect(email).not.toBeEditable();
+
+      await fillShipping(page);
+      await selectCreditCardAndWaitForPreview(page);
+      await page.locator('.checkout-submit-btn').click();
+      await expect.poll(() => page.url(), { timeout: 15000 }).toMatch(/\/order\/complete/);
+
+      expect(requestLog).toHaveLength(1);
+      expect(requestLog[0].customer.email).toBe(ACCOUNT_EMAIL);
+      const savedEmail = await page.evaluate(() => sessionStorage.getItem('checkout_email'));
+      expect(savedEmail).toBe(ACCOUNT_EMAIL);
+    });
+
+    test('follows sign-out and account switches from another tab', async ({ page, context }) => {
+      await seedCart(page);
+      await signIn(page);
+      await setupCheckoutMocks(page);
+      await gotoCheckout(page, baseUrl);
+
+      const email = field(page, 'email');
+      await expect(email).toHaveValue(ACCOUNT_EMAIL, { timeout: 15000 });
+
+      // Storage events only reach other tabs, so change auth from a second page.
+      const other = await context.newPage();
+      await other.route('**/*', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '' }));
+      await other.goto(`${baseUrl}/blank-auth-tab`);
+
+      await other.evaluate(() => {
+        const user = JSON.parse(localStorage.getItem('auth_user'));
+        localStorage.setItem('auth_user', JSON.stringify({ ...user, email: 'qa-other@example.com' }));
+      });
+      await expect(email).toHaveValue('qa-other@example.com');
+      await expect(email).not.toBeEditable();
+
+      await other.evaluate(() => {
+        localStorage.removeItem('auth_token');
+        localStorage.removeItem('auth_user');
+      });
+      await expect(email).toBeEditable();
+      await expect(email).toHaveValue('qa-other@example.com');
+      await email.fill(TEST_EMAIL);
+      await expect(email).toHaveValue(TEST_EMAIL);
+    });
+  });
+
   // ─── Error handling ───────────────────────────────────────────────────────
 
   test.describe('Error handling', () => {

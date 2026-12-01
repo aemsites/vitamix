@@ -59,9 +59,9 @@ describe('default checkout customer address', () => {
   });
 
   test('populates all shipping fields from the default mailing address', () => {
-    const form = checkoutForm();
+    const form = checkoutForm({ email: field('account@example.com') });
     const populated = populateDefaultShippingAddress(form, {
-      email: 'jane@example.com',
+      email: 'saved-address@example.com',
       name: 'Jane Mary Doe',
       address1: '123 Main St',
       address2: 'Apt 4',
@@ -73,7 +73,8 @@ describe('default checkout customer address', () => {
     }, 'us');
 
     assert.equal(populated, true);
-    assert.equal(form.elements.email.value, 'jane@example.com');
+    // The account email owns the checkout; a saved address never replaces it.
+    assert.equal(form.elements.email.value, 'account@example.com');
     assert.equal(form.elements['shipping-firstname'].value, 'Jane');
     assert.equal(form.elements['shipping-lastname'].value, 'Mary Doe');
     assert.equal(form.elements['shipping-street-0'].value, '123 Main St');
