@@ -23,10 +23,12 @@ div.section.cart-section .cart-wrapper {
   flex-direction: column;
 }
 
-/* Larger image on the full cart page */
-.cart-items .cart-item-image {
-  width: 88px;
-  height: 88px;
+/* Larger image on the full cart page when there is room for it. */
+@media (width > 600px) {
+  .cart-items .cart-item-image {
+    width: 88px;
+    height: 88px;
+  }
 }
 
 /* Cart controls (checkout + view cart buttons) */

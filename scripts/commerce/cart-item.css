@@ -208,3 +208,47 @@
   font-weight: 700;
 }
 
+/* Keep names and quantity controls out of competition with discount prices. */
+@media (width <= 600px) {
+  .cart-item {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+
+  .cart-item-image {
+    width: 64px;
+    height: 64px;
+  }
+
+  .cart-item-right {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 12px;
+  }
+
+  .cart-item-price {
+    grid-column: 1;
+    white-space: normal;
+  }
+
+  .cart-item-price > * {
+    display: inline-block;
+  }
+
+  .cart-item-per-unit {
+    grid-column: 1;
+    grid-row: 2;
+    white-space: normal;
+  }
+
+  .cart-item-per-unit:empty {
+    display: none;
+  }
+
+  .cart-item-remove {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+
