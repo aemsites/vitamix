@@ -161,11 +161,21 @@ export function getProductName() {
 }
 
 /**
- * @param {string} productName
+ * Build a product-syntax merchandising eVar30 assignment.
+ * @param {string} value
  * @returns {string}
  */
-export function buildProductId(productName) {
-  return `;${productName};;;;`;
+export function buildProductColorEvar(value) {
+  return value ? `eVar30=${value.replace(/[;,|]/g, ' ').trim()}` : '';
+}
+
+/**
+ * @param {string} productName
+ * @param {string} [color] Selected PDP color
+ * @returns {string}
+ */
+export function buildProductId(productName, color = '') {
+  return `;${productName};;;;${buildProductColorEvar(color)}`;
 }
 
 /**
@@ -186,15 +196,6 @@ export function formatAnalyticsMoney(value) {
   const num = Number(value);
   if (Number.isNaN(num)) return '0.00';
   return num.toFixed(2);
-}
-
-/**
- * Build a product-syntax merchandising eVar30 assignment.
- * @param {string} value
- * @returns {string}
- */
-export function buildProductColorEvar(value) {
-  return value ? `eVar30=${value.replace(/[;,|]/g, ' ').trim()}` : '';
 }
 
 /**
