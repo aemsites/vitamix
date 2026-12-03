@@ -426,7 +426,8 @@ function openOrderExportDialog() {
     back.disabled = true;
     let currentNumber = '';
     try {
-      for (const number of numbers) {
+      for (let index = 0; index < numbers.length; index += 1) {
+        const number = numbers[index];
         currentNumber = number;
         // Keep lookups sequential so progress and rows follow the pasted order.
         // eslint-disable-next-line no-await-in-loop
