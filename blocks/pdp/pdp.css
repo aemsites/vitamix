@@ -616,6 +616,12 @@ a.button.pdp-find-dealer-button.emphasis {
   color: var(--color-white);
 }
 
+.pdp-alert.pdp-custom-promo-alert {
+  background-color: var(--color-madder);
+  padding-right: var(--spacing-100);
+  padding-left: var(--spacing-100);
+}
+
 .pdp-related-products-container {
   grid-area: related;
   font-size: var(--body-size-l);

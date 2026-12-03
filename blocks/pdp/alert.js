@@ -29,7 +29,7 @@ export function renderAlert(ph, block, custom, variantCustom) {
 
   const { promoButton } = custom;
   if (promoButton) {
-    alertContainer.classList.add('pdp-promo-alert');
+    alertContainer.classList.add('pdp-promo-alert', 'pdp-custom-promo-alert');
     alertContainer.innerText = promoButton;
     block.dataset.alert = true;
     return alertContainer;
