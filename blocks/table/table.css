@@ -143,3 +143,289 @@
   font-size: 0.9em;
   color: #666;
 }
+
+.table.comparison.comparison-stacked,
+.table.comparison.comparison-stacked .table-comparison-scroll {
+  overflow: visible;
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll table,
+.table.comparison.comparison-stacked .table-comparison-scroll thead,
+.table.comparison.comparison-stacked .table-comparison-scroll tbody {
+  display: block;
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll table {
+  min-width: 0;
+  border: var(--border-s) solid var(--color-gray-300);
+  background-color: var(--color-white);
+  color: var(--color-text);
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll colgroup {
+  display: none;
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll tr {
+  display: grid;
+  grid-template-columns: repeat(var(--compare-cols, 3), minmax(0, 1fr));
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll thead {
+  position: sticky;
+  top: var(--header-height);
+  z-index: 2;
+  border-bottom: var(--border-m) solid var(--color-charcoal);
+  background-color: var(--color-white);
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-sentinel {
+  height: 1px;
+  margin-bottom: -1px;
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll th.table-comparison-corner {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll th.table-comparison-model {
+  padding: var(--spacing-80) var(--spacing-60);
+  border: 0;
+  background-color: var(--color-white);
+  color: var(--color-text);
+  font-size: var(--body-size-s);
+  font-weight: var(--weight-regular);
+  line-height: var(--line-height-s);
+  text-align: center;
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll th.table-comparison-model + th.table-comparison-model {
+  border-left: var(--border-s) solid var(--color-gray-300);
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-image,
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-name,
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-meta,
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-price,
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-cta {
+  margin: 0;
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-image {
+  margin-bottom: var(--spacing-60);
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-image img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 48px;
+  margin: 0 auto;
+  object-fit: contain;
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-name {
+  color: var(--color-charcoal);
+  font-size: var(--body-size-s);
+  font-weight: var(--weight-medium);
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-name strong,
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-name b {
+  font-weight: inherit;
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-meta {
+  margin-top: var(--spacing-20);
+  color: var(--color-gray-900);
+  font-size: var(--detail-size-s);
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-price {
+  display: none;
+  margin-top: var(--spacing-80);
+  font-size: var(--title-size-m);
+  font-weight: var(--weight-medium);
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-price strong {
+  font-weight: var(--weight-medium);
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-price em {
+  margin-left: var(--spacing-60);
+  color: var(--color-red);
+  font-size: var(--body-size-s);
+  font-style: normal;
+  font-weight: var(--weight-medium);
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-cta {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--spacing-100);
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll th.table-comparison-label {
+  grid-column: 1 / -1;
+  padding: var(--spacing-80) var(--spacing-100) var(--spacing-60);
+  border: 0;
+  background-color: var(--color-gray-100);
+  color: var(--color-text);
+  font-size: var(--detail-size-s);
+  font-weight: bold;
+  letter-spacing: var(--letter-spacing-s);
+  line-height: var(--line-height-m);
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-label p {
+  margin: 0;
+  font-weight: inherit;
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll tr.table-comparison-row-header-empty th.table-comparison-label {
+  display: none;
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll td.table-comparison-value {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--spacing-80) var(--spacing-60) var(--spacing-100);
+  border: 0;
+  border-bottom: var(--border-s) solid var(--color-gray-300);
+  background-color: var(--color-white);
+  color: var(--color-text);
+  font-size: var(--body-size-s);
+  line-height: var(--line-height-l);
+  text-align: center;
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll td.table-comparison-value + td.table-comparison-value {
+  border-left: var(--border-s) solid var(--color-gray-300);
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-value p {
+  margin: 0;
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-value strong {
+  color: var(--color-red);
+  font-size: 1.1em;
+  font-weight: var(--weight-medium);
+}
+
+.table.comparison.comparison-stacked .table-comparison-scroll th.table-comparison-section-title {
+  grid-column: 1 / -1;
+  padding: var(--spacing-300) var(--spacing-100) var(--spacing-60);
+  border: 0;
+  border-bottom: var(--border-s) solid var(--color-gray-300);
+  background-color: var(--color-white);
+  color: var(--color-text);
+  font-family: var(--heading-font-family);
+  font-size: var(--title-size-s);
+  font-weight: var(--weight-light);
+  text-align: left;
+}
+
+.table.comparison.comparison-stacked.is-stuck .table-comparison-scroll .table-comparison-image,
+.table.comparison.comparison-stacked.is-stuck .table-comparison-scroll .table-comparison-meta {
+  display: none;
+}
+
+@media (width < 900px) {
+  .table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-cta {
+    margin-top: var(--spacing-40);
+  }
+
+  .table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-cta .button {
+    display: inline-block;
+    min-height: 24px;
+    padding: var(--spacing-40) 0;
+    border: 0;
+    background-color: transparent;
+    color: var(--color-link);
+    font-size: var(--body-size-xs);
+    text-decoration: underline;
+    text-transform: none;
+    text-underline-offset: var(--spacing-40);
+  }
+}
+
+@media (width >= 900px) {
+  .table.comparison.comparison-stacked .table-comparison-scroll th.table-comparison-model {
+    padding: var(--spacing-300) var(--spacing-200);
+  }
+
+  .table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-image {
+    margin-bottom: var(--spacing-80);
+  }
+
+  .table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-image img {
+    max-height: 128px;
+  }
+
+  .table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-name {
+    font-size: var(--title-size-m);
+    font-weight: bold;
+  }
+
+  .table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-meta {
+    margin-top: var(--spacing-40);
+    font-size: var(--body-size-s);
+  }
+
+  .table.comparison.comparison-stacked .table-comparison-scroll .table-comparison-price {
+    display: block;
+  }
+
+  .table.comparison.comparison-stacked .table-comparison-scroll th.table-comparison-label {
+    padding: var(--spacing-80) var(--spacing-300);
+    font-size: var(--detail-size-l);
+  }
+
+  .table.comparison.comparison-stacked .table-comparison-scroll td.table-comparison-value {
+    padding: var(--spacing-200) var(--spacing-300);
+    font-size: var(--body-size-m);
+  }
+
+  .table.comparison.comparison-stacked .table-comparison-scroll th.table-comparison-section-title {
+    padding: var(--spacing-400) var(--spacing-300) var(--spacing-80);
+    font-size: var(--title-size-l);
+  }
+
+  .table.comparison.comparison-stacked.is-stuck .table-comparison-scroll th.table-comparison-model {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-60) var(--spacing-200);
+    padding: var(--spacing-80) var(--spacing-200);
+  }
+
+  .table.comparison.comparison-stacked.is-stuck .table-comparison-scroll .table-comparison-name {
+    font-size: var(--title-size-s);
+  }
+
+  .table.comparison.comparison-stacked.is-stuck .table-comparison-scroll .table-comparison-price {
+    display: none;
+  }
+
+  .table.comparison.comparison-stacked.is-stuck .table-comparison-scroll .table-comparison-cta {
+    margin-top: 0;
+  }
+
+  .table.comparison.comparison-stacked.is-stuck .table-comparison-scroll .table-comparison-cta .button {
+    padding: var(--spacing-60) var(--spacing-200);
+  }
+}
