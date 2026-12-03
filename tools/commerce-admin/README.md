@@ -11,6 +11,19 @@ bypass the browser cache. This covers orders, details, customer-order searches,
 journals and admin access checks, as well as reads on other admin pages.
 Before the first reload, caching is unchanged. API writes are unchanged.
 
+## Order customer export
+
+On Orders, choose **Export… > Bulk customer export**, paste order numbers, then
+**Fetch customers**. Numbers can be separated by newlines, whitespace, commas or
+semicolons. Each number is fetched sequentially in the active environment,
+independently of the order list's filters. The table and fetched counter update
+after each lookup, preserving input order and duplicates. Missing orders show
+**No** under Exists; other lookup errors stop the batch with an error message.
+Fetch customers retries the whole batch. Closing the dialog cancels the lookup.
+After completion, **Copy** copies the table, including its header, as TSV:
+Order number, Exists, Email, First name, Last name. Names use customer fields
+first, with billing-address fields as a fallback.
+
 ## Coupon code edits
 
 The codes grid shows only codes, alongside checkboxes for bulk deletion. Clicking

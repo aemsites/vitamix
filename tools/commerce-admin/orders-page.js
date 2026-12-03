@@ -324,6 +324,176 @@ function getOrderNodeForDisplay(payload) {
   return null;
 }
 
+function openOrderExportDialog() {
+  const headers = ['Order number', 'Exists', 'Email', 'First name', 'Last name'];
+  const dialog = document.createElement('dialog');
+  dialog.className = 'pim-io-dialog orders-export-dialog';
+  dialog.setAttribute('aria-labelledby', 'orders-export-title');
+  dialog.innerHTML = `
+    <div class="pim-io-dialog-inner">
+      <div class="pim-io-dialog-scroll">
+        <h2 class="pim-io-title" id="orders-export-title">Export orders</h2>
+        <div class="pim-io-choice" data-order-export-choice>
+          <div class="pim-io-choice-options">
+            <button type="button" class="pim-io-choice-option" data-order-export-customers>
+              <strong>Bulk customer export</strong>
+              <span>Look up order numbers and copy their customer details to a spreadsheet.</span>
+            </button>
+          </div>
+        </div>
+        <div data-order-export-content hidden>
+          <p class="pim-io-hint">Paste order numbers (one per line, or separated by spaces, tabs or commas).
+            Orders are fetched sequentially in the current environment, independently of the page filters.</p>
+          <label for="orders-export-numbers">Order numbers</label>
+          <textarea id="orders-export-numbers" class="orders-export-numbers" rows="5" spellcheck="false"></textarea>
+          <p class="pim-io-hint" data-order-export-progress role="status">0 of 0 orders fetched.</p>
+          <p class="orders-error" data-order-export-error role="alert" hidden></p>
+          <div class="orders-export-table-wrap">
+            <table class="orders-export-table" aria-label="Exported customer details">
+              <thead><tr>${headers.map((h) => `<th scope="col">${h}</th>`).join('')}</tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="coupons-dialog-actions">
+        <button type="button" class="coupons-btn" data-order-export-close>Close</button>
+        <button type="button" class="coupons-btn" data-order-export-back hidden>Back</button>
+        <button type="button" class="coupons-btn coupons-btn-primary" data-order-export-fetch hidden disabled>Fetch customers</button>
+        <button type="button" class="coupons-btn coupons-btn-primary" data-order-export-copy hidden>Copy</button>
+      </div>
+    </div>`;
+  const choice = dialog.querySelector('[data-order-export-choice]');
+  const content = dialog.querySelector('[data-order-export-content]');
+  const title = dialog.querySelector('#orders-export-title');
+  const input = dialog.querySelector('#orders-export-numbers');
+  const progress = dialog.querySelector('[data-order-export-progress]');
+  const error = dialog.querySelector('[data-order-export-error]');
+  const tbody = dialog.querySelector('tbody');
+  const back = dialog.querySelector('[data-order-export-back]');
+  const fetchButton = dialog.querySelector('[data-order-export-fetch]');
+  const copy = dialog.querySelector('[data-order-export-copy]');
+  const controller = new AbortController();
+  const rows = [];
+  const orderNumbers = () => input.value.split(/[\s,;]+/).filter(Boolean);
+
+  const close = () => dialog.close();
+  dialog.addEventListener('close', () => {
+    controller.abort();
+    dialog.remove();
+  }, { once: true });
+  dialog.querySelector('[data-order-export-close]').addEventListener('click', close);
+  dialog.addEventListener('click', (event) => {
+    if (event.target === dialog) close();
+  });
+  wireDialogEscapeDismiss(dialog, close);
+  dialog.querySelector('[data-order-export-customers]').addEventListener('click', () => {
+    choice.hidden = true;
+    content.hidden = false;
+    back.hidden = false;
+    fetchButton.hidden = false;
+    title.textContent = 'Bulk customer export';
+    input.focus();
+  });
+  back.addEventListener('click', () => {
+    choice.hidden = false;
+    content.hidden = true;
+    back.hidden = true;
+    fetchButton.hidden = true;
+    copy.hidden = true;
+    title.textContent = 'Export orders';
+  });
+
+  const reset = () => {
+    rows.length = 0;
+    tbody.replaceChildren();
+    copy.hidden = true;
+    error.hidden = true;
+    fetchButton.disabled = orderNumbers().length === 0;
+    progress.textContent = `0 of ${orderNumbers().length} orders fetched.`;
+  };
+  input.addEventListener('input', reset);
+  fetchButton.addEventListener('click', async () => {
+    reset();
+    const numbers = orderNumbers();
+    if (!numbers.length) {
+      error.textContent = 'Enter at least one order number.';
+      error.hidden = false;
+      return;
+    }
+    input.readOnly = true;
+    fetchButton.disabled = true;
+    back.disabled = true;
+    let currentNumber = '';
+    try {
+      for (const number of numbers) {
+        currentNumber = number;
+        // Keep lookups sequential so progress and rows follow the pasted order.
+        // eslint-disable-next-line no-await-in-loop
+        const resp = await apiFetch(PB_ORG, PB_SITE, `orders/${encodeURIComponent(number)}`, {
+          method: 'GET',
+          signal: controller.signal,
+        });
+        if (!resp.ok && resp.status !== 404) {
+          // eslint-disable-next-line no-await-in-loop
+          throw new Error(await readRespError(resp));
+        }
+        let order = null;
+        if (resp.ok) {
+          // eslint-disable-next-line no-await-in-loop
+          order = getOrderNodeForDisplay(await resp.json());
+          if (!order || Array.isArray(order) || !(order.id || order.friendlyId)) {
+            throw new Error('Unexpected order response shape');
+          }
+        }
+        if (controller.signal.aborted) return;
+        const customer = order?.customer;
+        const billing = order?.billingAddress || order?.billing || order?.billing_address;
+        const row = [
+          number,
+          order ? 'Yes' : 'No',
+          customer?.email || order?.email || order?.customMetadata?.customerEmail || '',
+          customer?.firstName || customer?.first_name || billing?.firstName || billing?.first_name || '',
+          customer?.lastName || customer?.last_name || billing?.lastName || billing?.last_name || '',
+        ];
+        rows.push(row);
+        const tr = document.createElement('tr');
+        row.forEach((value) => {
+          const td = document.createElement('td');
+          td.textContent = value;
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+        progress.textContent = `${rows.length} of ${numbers.length} orders fetched.`;
+      }
+      progress.textContent += ' Complete.';
+      copy.hidden = false;
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      error.textContent = `Could not fetch ${currentNumber}: ${err.message}. Click Fetch customers to retry the batch.`;
+      error.hidden = false;
+    } finally {
+      input.readOnly = false;
+      fetchButton.disabled = false;
+      back.disabled = false;
+    }
+  });
+  copy.addEventListener('click', async () => {
+    const tsv = [headers, ...rows].map((row) => row.map(
+      (value) => String(value).replace(/[\t\r\n]+/g, ' '),
+    ).join('\t')).join('\n');
+    try {
+      await navigator.clipboard.writeText(tsv);
+      showToast('Customer export copied.', 'success');
+    } catch (err) {
+      error.textContent = `Could not copy customer export: ${err.message}. Check clipboard permissions and try again.`;
+      error.hidden = false;
+    }
+  });
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}
+
 function formatDateTime(iso) {
   if (!iso) return '';
   const d = new Date(iso);
@@ -1989,6 +2159,11 @@ async function init() {
   }
 
   const initialQ = getUrlParam('q');
+  const exportButton = document.getElementById('orders-export');
+  if (exportButton) {
+    exportButton.disabled = false;
+    exportButton.addEventListener('click', openOrderExportDialog);
+  }
   const initialMarket = getUrlParam('market') || '';
   const initialState = getUrlParam('state');
   const initialSort = getUrlParam('sort') === 'oldest' ? 'oldest' : 'newest';

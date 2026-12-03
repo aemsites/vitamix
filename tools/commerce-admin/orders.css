@@ -13,6 +13,36 @@
   font-weight: 600;
 }
 
+.orders-export-numbers {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 8px 0 12px;
+  padding: 10px;
+  border: 1px solid #e1e3e5;
+  border-radius: 6px;
+  font: inherit;
+  resize: vertical;
+}
+
+.orders-export-table-wrap {
+  overflow: auto;
+}
+
+.orders-export-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  text-align: left;
+}
+
+.orders-export-table th,
+.orders-export-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #e1e3e5;
+  overflow-wrap: anywhere;
+}
+
 /* Toolbar: filter row above the chart (search moved to its own row below the chart) */
 .orders-toolbar.pim-toolbar {
   flex-wrap: wrap;
