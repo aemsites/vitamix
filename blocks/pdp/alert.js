@@ -30,7 +30,16 @@ export function renderAlert(ph, block, custom, variantCustom) {
   const { promoButton } = custom;
   if (promoButton) {
     alertContainer.classList.add('pdp-promo-alert', 'pdp-custom-promo-alert');
-    alertContainer.innerText = promoButton;
+    const colorMatch = promoButton.match(/(?:^|\s)#([a-z][a-z0-9-]*)\s*$/);
+    if (colorMatch) {
+      alertContainer.style.setProperty(
+        '--pdp-custom-promo-color',
+        `var(--color-${colorMatch[1]}, var(--color-madder))`,
+      );
+    }
+    alertContainer.innerText = colorMatch
+      ? promoButton.slice(0, colorMatch.index).trimEnd()
+      : promoButton;
     block.dataset.alert = true;
     return alertContainer;
   }

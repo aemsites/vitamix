@@ -617,7 +617,7 @@ a.button.pdp-find-dealer-button.emphasis {
 }
 
 .pdp-alert.pdp-custom-promo-alert {
-  background-color: var(--color-madder);
+  background-color: var(--pdp-custom-promo-color, var(--color-madder));
   padding-right: var(--spacing-100);
   padding-left: var(--spacing-100);
 }
