@@ -28,17 +28,18 @@ export default async function loadLegacyClientLibraries() {
   chatbot.id = 'chatbot-container';
   document.body.appendChild(chatbot);
 
-  if (window.location.hostname !== 'uat.vitamix.com') {
-    loadScript(new URL('./chatbot.min.js', import.meta.url).href);
-  } else {
-    loadScript(new URL('./chatbot-uat.min.js', import.meta.url).href);
-  }
-  loadScript(new URL('./container.min.js', import.meta.url).href);
+  const isUAT = window.location.hostname === 'uat.vitamix.com';
+  const suffix = isUAT ? '-uat' : '';
 
-  await loadScript(new URL('./library.min.js', import.meta.url).href);
-  await loadScript(new URL('./analytics.min.js', import.meta.url).href);
+  loadScript(new URL(`./chatbot${suffix}.min.js`, import.meta.url).href);
+  loadScript(new URL(`./container${suffix}.min.js`, import.meta.url).href);
+  
+  await loadScript(new URL(`./library${suffix}.min.js`, import.meta.url).href);
+  await loadScript(new URL(`./analytics${suffix}.min.js`, import.meta.url).href);
+  
   configureAnalyticsTrackingServers();
-  loadScript(new URL('./base.min.js', import.meta.url).href);
-
+  
+  loadScript(new URL(`./base${suffix}.min.js`, import.meta.url).href);
+  
   return currentEnvironment;
 }
