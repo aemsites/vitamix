@@ -206,6 +206,13 @@ export function isVariantAvailableForSale(variant) {
   if (!variant || effectiveAddToCart === 'No' || comingSoon === 'Yes') {
     return false;
   }
+  // Respect explicit out-of-stock status regardless of managedStock.
+  if (
+    variant.availability === 'https://schema.org/OutOfStock'
+    || variant.availability === 'OutOfStock'
+  ) {
+    return false;
+  }
 
   if (managedStock === '0') {
     return true;
@@ -310,6 +317,12 @@ export default function renderAddToCart(ph, block, parent) {
   // availability) behaving exactly as before.
   if (getPdpOverride('addToCart') === 'No') {
     return '';
+  }
+  // Prevent Add to Cart for unavailable products.
+  if (!isAvailableForSale) {
+    const emptyContainer = document.createElement('div');
+    emptyContainer.classList.add('add-to-cart');
+    return emptyContainer;
   }
 
   // create main add to cart container
