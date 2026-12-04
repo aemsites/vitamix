@@ -442,3 +442,9 @@ test('isValidPhone: letters are invalid', () => {
 test('isValidPhone: empty is invalid', () => {
   assert.equal(isValidPhone(''), false);
 });
+
+test('validateField: email uses the order email rules, including the length limit', () => {
+  assert.equal(validateField(makeInput('email', '  jane@example.com ')), null);
+  assert.notEqual(validateField(makeInput('email', 'jane@example.c')), null);
+  assert.notEqual(validateField(makeInput('email', `${'a'.repeat(250)}@example.com`)), null);
+});
