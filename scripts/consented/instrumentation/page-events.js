@@ -40,9 +40,10 @@ export async function fireProdView() {
   // window.selectedVariant is set synchronously during PDP decoration (default
   // variant, or the ?color= deep-linked one) — read it now since prodView fires
   // later, after Launch is ready, well after that assignment has happened.
-  setDigitalDataProductColor(window.selectedVariant?.options?.color);
+  const color = window.selectedVariant?.options?.color;
+  setDigitalDataProductColor(color);
 
-  if (!(await pushProductEvent('prodView', buildProductId(productName)))) {
+  if (!(await pushProductEvent('prodView', buildProductId(productName, color)))) {
     debugWarn('Adobe Analytics prodView skipped: Adobe Launch (_satellite) not available');
     return;
   }
