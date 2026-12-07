@@ -33,13 +33,13 @@ export default async function loadLegacyClientLibraries() {
 
   loadScript(new URL(`./chatbot${suffix}.min.js`, import.meta.url).href);
   loadScript(new URL(`./container${suffix}.min.js`, import.meta.url).href);
-  
+
   await loadScript(new URL(`./library${suffix}.min.js`, import.meta.url).href);
   await loadScript(new URL(`./analytics${suffix}.min.js`, import.meta.url).href);
-  
+
   configureAnalyticsTrackingServers();
-  
+
   loadScript(new URL(`./base${suffix}.min.js`, import.meta.url).href);
-  
+
   return currentEnvironment;
 }
