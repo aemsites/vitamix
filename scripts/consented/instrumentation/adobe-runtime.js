@@ -1,4 +1,9 @@
-import { debugLog, debugWarn } from './shared.js';
+import {
+  buildProductId,
+  debugLog,
+  debugWarn,
+  getProductName,
+} from './shared.js';
 
 /** Max wait for Launch/AppMeasurement to finish sending a beacon before navigation. */
 const BEACON_COMPLETE_TIMEOUT_MS = 2000;
@@ -18,32 +23,6 @@ function applyTrackingConfig(tracker) {
   tracker.trackingServer = ANALYTICS_TRACKING_SERVER;
   tracker.trackingServerSecure = ANALYTICS_TRACKING_SERVER_SECURE;
   tracker.ssl = true;
-}
-
-function applyProductColorConfig(tracker) {
-  const isPurchase = String(tracker.events || '').split(',')
-    .some((event) => event.split('=')[0] === 'purchase');
-  const purchaseProductColors = isPurchase
-    ? (window.digitalData?.transaction?.item || [])
-      .flatMap((item) => (item.productInfo?.productString || '').split(','))
-      .map((line) => line.split(';'))
-      .filter((fields) => fields[4]?.trim())
-      .map((fields) => [fields[1]?.trim(), fields[4].trim()].filter(Boolean).join(' '))
-    : [];
-  const color = isPurchase
-    ? [...new Set(purchaseProductColors)].join(',')
-    : window.digitalData?.product?.[0]?.productInfo?.color;
-  tracker.eVar30 = color || '';
-  if (!color || !tracker.linkTrackVars) {
-    return;
-  }
-  const linkTrackVars = tracker.linkTrackVars.split(',')
-    .map((variable) => variable.trim())
-    .filter((variable) => variable && variable !== 'None');
-  if (!linkTrackVars.includes('eVar30')) {
-    linkTrackVars.push('eVar30');
-  }
-  tracker.linkTrackVars = linkTrackVars.join(',');
 }
 
 /**
@@ -70,7 +49,8 @@ function ensureDoPlugins(tracker) {
       previousDoPlugins.call(this);
     }
     applyTrackingConfig(this);
-    applyProductColorConfig(this);
+    // Product builders supply merchandising eVar30; suppress hit-level Launch mappings.
+    this.eVar30 = '';
   }
   vitamixEdsDoPlugins.vitamixEds = true;
   tracker.doPlugins = vitamixEdsDoPlugins;
@@ -525,6 +505,7 @@ export async function pushProductEvent(eventName, productID, { waitForBeacon = f
   delete window.digitalData.cart;
   const [existingProduct] = window.digitalData.product || [];
   window.digitalData.product = [{
+    ...existingProduct,
     productInfo: { ...existingProduct?.productInfo, productID },
   }];
 
@@ -563,7 +544,14 @@ export async function pushProductColorEvent(eventName, color, { waitForBeacon = 
   if (!color) {
     return false;
   }
+  const productName = window.digitalData?.product?.[0]?.productInfo?.productID?.split(';')[1]
+    || getProductName();
+  if (!productName) {
+    debugWarn(`Adobe Analytics ${eventName} skipped: product name not found on PDP`);
+    return false;
+  }
   setDigitalDataProductColor(color);
+  window.digitalData.product[0].productInfo.productID = buildProductId(productName, color);
   return triggerLaunchEvent(eventName, window.digitalData.product, { waitForBeacon });
 }
 
