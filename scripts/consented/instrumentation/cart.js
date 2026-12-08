@@ -6,6 +6,7 @@ import {
   shouldTrackCartLine,
   buildCartProductId,
   formatIsFirstCart,
+  normalizePurchaseLineItem,
 } from './shared.js';
 import {
   assignDigitalDataCart,
@@ -19,6 +20,10 @@ import {
   whenSatelliteReady,
 } from './adobe-runtime.js';
 import { getProductData } from './meta.js';
+
+function getCartLineColor(item = {}) {
+  return normalizePurchaseLineItem({ ...item, quantity: item.quantity ?? 1 })?.color || '';
+}
 /**
  * Read the current cart lines for scView from the shared cart singleton.
  * Uses the already-instantiated window.cart when present, otherwise imports
@@ -29,7 +34,7 @@ export async function getCartViewItems() {
   const cart = window.cart?.items ? window.cart : (await import('../../cart.js')).default;
   return (cart?.items || [])
     .filter(shouldTrackCartLine)
-    .map((item) => ({ name: item.name, quantity: item.quantity }));
+    .map((item) => ({ name: item.name, quantity: item.quantity, color: getCartLineColor(item) }));
 }
 
 /**
@@ -60,7 +65,7 @@ export function buildScViewCartData(items = [], isFirstCart = false) {
     return { item: [] };
   }
   const productID = items
-    .map(({ name, quantity }) => buildCartProductId(name, quantity))
+    .map((item) => buildCartProductId(item.name, item.quantity, getCartLineColor(item)))
     .join(',');
   return {
     item: [{
@@ -82,7 +87,7 @@ export function buildScRemoveCartData(items = []) {
     return { item: [] };
   }
   const productID = items
-    .map(({ name, quantity }) => buildCartProductId(name, quantity))
+    .map((item) => buildCartProductId(item.name, item.quantity, getCartLineColor(item)))
     .join(',');
   return {
     item: [{
@@ -99,8 +104,8 @@ const SCADD_DEDUPE_MS = 1500;
  * @param {number|string} quantity
  * @returns {boolean} Whether this scAdd should be skipped as a duplicate
  */
-function isDuplicateScAdd(name, quantity) {
-  const signature = `${name}|${quantity}`;
+function isDuplicateScAdd(name, quantity, color = '') {
+  const signature = `${name}|${quantity}${color ? `|${color}` : ''}`;
   const now = Date.now();
   const state = window.vitamixEdsAnalytics;
   if (state.scAddInFlight === signature) {
@@ -120,8 +125,8 @@ function isDuplicateScAdd(name, quantity) {
  * @param {string} name
  * @param {number|string} quantity
  */
-function markScAddComplete(name, quantity) {
-  const signature = `${name}|${quantity}`;
+function markScAddComplete(name, quantity, color = '') {
+  const signature = `${name}|${quantity}${color ? `|${color}` : ''}`;
   const state = window.vitamixEdsAnalytics;
   state.lastScAddSignature = signature;
   state.lastScAddAt = Date.now();
@@ -134,8 +139,8 @@ function markScAddComplete(name, quantity) {
  * @param {string} name
  * @param {number|string} quantity
  */
-function clearScAddInFlight(name, quantity) {
-  const signature = `${name}|${quantity}`;
+function clearScAddInFlight(name, quantity, color = '') {
+  const signature = `${name}|${quantity}${color ? `|${color}` : ''}`;
   if (window.vitamixEdsAnalytics.scAddInFlight === signature) {
     window.vitamixEdsAnalytics.scAddInFlight = null;
   }
@@ -151,6 +156,8 @@ function clearScAddInFlight(name, quantity) {
 async function pushScAddEvent(productID, { isFirstCart = false, waitForBeacon = false } = {}) {
   assignDigitalDataCart(buildScAddCartData(productID, isFirstCart));
   flushLaunchTrackers();
+  // The legacy Launch scAdd rule reads this cookie, not digitalData.cart.
+  getSatellite()?.cookie?.set('productAdd', productID);
   return triggerLaunchEvent('scAdd', window.digitalData.cart, { waitForBeacon });
 }
 
@@ -165,7 +172,8 @@ function pushScAddLinkEvent(productID, { isFirstCart = false } = {}) {
   const productName = productID.replace(/^;([^;]*).*/, '$1').trim();
   const quantityMatch = productID.match(/^;[^;]*;([^;]*)/);
   const quantity = quantityMatch ? quantityMatch[1] : 1;
-  if (productName && isDuplicateScAdd(productName, quantity)) {
+  const color = (productID.split(';')[5] || '').replace(`eVar30=${productName} `, '');
+  if (productName && isDuplicateScAdd(productName, quantity, color)) {
     debugLog('Adobe Analytics scAdd deduped (link beacon)', { productName, quantity });
     return false;
   }
@@ -175,7 +183,7 @@ function pushScAddLinkEvent(productID, { isFirstCart = false } = {}) {
   sendCartLinkBeacon('scAdd', productID);
   debugLog('Adobe Analytics scAdd fired (link beacon)', window.digitalData.cart);
   if (productName) {
-    markScAddComplete(productName, quantity);
+    markScAddComplete(productName, quantity, color);
   }
   return Boolean(productID);
 }
@@ -293,13 +301,13 @@ export function fireMetaAddToCart(
  * Fire the scAdd event after a successful add to cart.
  * @param {string} [productName]
  * @param {number|string} [quantity]
- * @param {{ isFirstCart?: boolean }} [options]
+ * @param {{ isFirstCart?: boolean, color?: string }} [options]
  * @returns {Promise<void>}
  */
 export async function fireScAdd(
   productName = getProductName(),
   quantity = 1,
-  { isFirstCart = false } = {},
+  { isFirstCart = false, color = '' } = {},
 ) {
   if (!hasMarketingConsent()) {
     return;
@@ -311,23 +319,23 @@ export async function fireScAdd(
     return;
   }
 
-  if (isDuplicateScAdd(name, quantity)) {
+  if (isDuplicateScAdd(name, quantity, color)) {
     debugLog('Adobe Analytics scAdd deduped', { name, quantity });
     return;
   }
 
   try {
-    if (!(await pushScAddEvent(buildCartProductId(name, quantity), {
+    if (!(await pushScAddEvent(buildCartProductId(name, quantity, color), {
       isFirstCart,
       waitForBeacon: true,
     }))) {
-      clearScAddInFlight(name, quantity);
+      clearScAddInFlight(name, quantity, color);
       debugWarn('Adobe Analytics scAdd skipped: Adobe Launch (_satellite) not available');
       return;
     }
-    markScAddComplete(name, quantity);
+    markScAddComplete(name, quantity, color);
   } catch (err) {
-    clearScAddInFlight(name, quantity);
+    clearScAddInFlight(name, quantity, color);
     throw err;
   }
 }
@@ -336,13 +344,13 @@ export async function fireScAdd(
  * Wait for Launch, then fire scAdd via direct-call (edge cart:change path).
  * @param {string} [productName]
  * @param {number|string} [quantity]
- * @param {{ isFirstCart?: boolean }} [options]
+ * @param {{ isFirstCart?: boolean, color?: string }} [options]
  * @returns {Promise<void>}
  */
 export function trackScAdd(
   productName = getProductName(),
   quantity = 1,
-  { isFirstCart = false } = {},
+  { isFirstCart = false, color = '' } = {},
 ) {
   return new Promise((resolve) => {
     let settled = false;
@@ -355,7 +363,7 @@ export function trackScAdd(
     };
     fireMetaAddToCart(productName, quantity, { isFirstCart });
     whenSatelliteReady(() => {
-      fireScAdd(productName, quantity, { isFirstCart }).then(finish);
+      fireScAdd(productName, quantity, { isFirstCart, color }).then(finish);
     }, 'scAdd');
 
     // Do not block cart redirect if Launch never becomes available.
@@ -374,7 +382,9 @@ export async function fireScView(items = []) {
   }
 
   const validItems = items
-    .map((item) => ({ name: `${item?.name || ''}`.trim(), quantity: item?.quantity }))
+    .map((item) => ({
+      name: `${item?.name || ''}`.trim(), quantity: item?.quantity, color: getCartLineColor(item),
+    }))
     .filter((item) => item.name);
   if (validItems.length === 0) {
     debugWarn('Adobe Analytics scView skipped: no cart items with a product name');
@@ -408,7 +418,9 @@ export async function fireScRemove(items = [], { waitForBeacon = false } = {}) {
   }
 
   const validItems = items
-    .map((item) => ({ name: `${item?.name || ''}`.trim(), quantity: item?.quantity }))
+    .map((item) => ({
+      name: `${item?.name || ''}`.trim(), quantity: item?.quantity, color: getCartLineColor(item),
+    }))
     .filter((item) => item.name);
   if (validItems.length === 0) {
     debugWarn('Adobe Analytics scRemove skipped: no removed items with a product name');
@@ -473,12 +485,13 @@ export function handleCartAddChange(detail) {
 
   const quantity = item.quantity ?? 1;
   const isFirstCart = cart?.visibleItemCount === Number(quantity);
-  trackScAdd(`${item.name}`.trim(), quantity, { isFirstCart });
+  trackScAdd(`${item.name}`.trim(), quantity, { isFirstCart, color: getCartLineColor(item) });
 }
 
 /**
  * Handle analytics:cart-add from the Adobe Commerce cart layer (redirect-safe path).
- * @param {{ name?: string, quantity?: number|string, isFirstCart?: boolean }} detail
+ * @param {{ name?: string, quantity?: number|string, isFirstCart?: boolean,
+ *   color?: string, variant?: string, selectedOptions?: object[] }} detail
  * @returns {void}
  */
 export function handleAnalyticsCartAdd(detail) {
@@ -493,7 +506,15 @@ export function handleAnalyticsCartAdd(detail) {
   }
 
   const quantity = Number(detail?.quantity) || 1;
-  pushScAddLinkEvent(buildCartProductId(name, quantity), {
+  let color = getCartLineColor(detail);
+  if (!color && name === getProductName()) {
+    const selectedColor = new URLSearchParams(window.location.search).get('color');
+    const linkedVariant = selectedColor && window.variants?.find(
+      (variant) => variant.options?.color?.replace(/\s+/g, '-').toLowerCase() === selectedColor.toLowerCase(),
+    );
+    color = linkedVariant?.options?.color || window.selectedVariant?.options?.color || '';
+  }
+  pushScAddLinkEvent(buildCartProductId(name, quantity, color), {
     isFirstCart: Boolean(detail?.isFirstCart),
   });
 }
@@ -513,6 +534,7 @@ export function handleCartRemoveChange(detail) {
   pendingScRemoveLines.push({
     name: `${item.name}`.trim(),
     quantity: item.quantity ?? 1,
+    color: getCartLineColor(item),
   });
   queueScRemoveFlush();
 }
