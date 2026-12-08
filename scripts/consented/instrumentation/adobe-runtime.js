@@ -525,9 +525,14 @@ export function setDigitalDataProductColor(color) {
   }
   window.digitalData = window.digitalData || {};
   const [existingProduct] = window.digitalData.product || [];
+  const productName = existingProduct?.productInfo?.productID?.split(';')[1];
   window.digitalData.product = [{
     ...existingProduct,
-    productInfo: { ...existingProduct?.productInfo, color },
+    productInfo: {
+      ...existingProduct?.productInfo,
+      color,
+      ...(productName ? { productID: buildProductId(productName, color) } : {}),
+    },
   }];
 }
 

@@ -175,7 +175,7 @@ export function buildProductColorEvar(value) {
  * @returns {string}
  */
 export function buildProductId(productName, color = '') {
-  return `;${productName};;;;${buildProductColorEvar(color)}`;
+  return `;${productName};;;;${color ? buildProductColorEvar(`${productName} ${color}`) : ''}`;
 }
 
 /**
@@ -250,7 +250,8 @@ export function normalizePurchaseLineItem(item) {
   const qty = Number(item.quantity ?? 0);
   const unitPrice = Number(item.price?.final ?? item.price ?? 0);
   const color = String(
-    item.variant || item.selectedOptions?.find((option) => option.id === 'color')?.value || '',
+    item.selectedOptions?.find((option) => option.id === 'color')?.value
+      || item.variant || item.color || '',
   ).trim();
   if (!name || qty <= 0) return null;
   return {
@@ -289,11 +290,12 @@ export function parseStorageJson(raw) {
  * Adobe Analytics products string for scAdd (includes quantity).
  * @param {string} productName
  * @param {number|string} [quantity]
+ * @param {string} [color]
  * @returns {string}
  */
-export function buildCartProductId(productName, quantity = 1) {
+export function buildCartProductId(productName, quantity = 1, color = '') {
   const qty = Number(quantity) || 1;
-  return `;${productName};${qty};;;`;
+  return `;${productName};${qty};;;${color ? buildProductColorEvar(`${productName} ${color}`) : ''}`;
 }
 
 /**

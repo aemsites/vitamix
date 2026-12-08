@@ -9,10 +9,9 @@
  *  2. initInstrumentation(): a page router that fires the page-view / conversion
  *     beacons for the current page only, after Launch is available.
  *
- * Page-specific modules (page-events, order-success, checkout) are loaded with
- * dynamic import() so they are only fetched on the pages that use them. cart.js
- * and auth.js stay eagerly imported because add-to-cart and auth can happen on
- * any page and their beacons run on redirect-sensitive paths.
+ * Order-success and checkout modules are loaded with dynamic import() on demand.
+ * PDP variant listeners load eagerly so selection changes cannot race module loading.
+ * Cart and auth listeners also load eagerly for redirect-sensitive paths.
  */
 import {
   debugLog,
@@ -25,6 +24,7 @@ import {
 } from './shared.js';
 import { trackScView } from './cart.js';
 import { guardDigitalDataPageType } from './page-context.js';
+import { trackVariantChange } from './page-events.js';
 
 export {
   configureAnalyticsTrackingServers,
@@ -48,8 +48,8 @@ export function bootstrapEarlyTracking() {
   if (typeof window !== 'undefined' && isOrderSuccessPage()) {
     import('./order-success.js');
   }
-  if (typeof window !== 'undefined' && isPdpPage()) {
-    import('./page-events.js').then((m) => m.trackVariantChange());
+  if (typeof window !== 'undefined') {
+    trackVariantChange();
   }
 }
 
