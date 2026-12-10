@@ -64,10 +64,26 @@
   padding: 0;
 }
 
+.orders-export-fields + .orders-export-fields {
+  margin-top: 20px;
+}
+
 .orders-export-field-options {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
   gap: 8px 16px;
+}
+
+/* Status names vary in length (`payment_requires_confirmation`), so they wrap instead of a grid */
+.orders-export-status-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+
+.orders-export-option-count {
+  color: #6d7175;
+  font-variant-numeric: tabular-nums;
 }
 
 .orders-export-summary-status {
@@ -77,6 +93,7 @@
   line-height: 20px;
   color: #202223;
   font-variant-numeric: tabular-nums;
+  white-space: pre-line;
 }
 
 [data-order-export-summary-content] .orders-error {

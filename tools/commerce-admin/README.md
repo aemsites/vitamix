@@ -33,9 +33,20 @@ ranges are limited to 12 months, as on the page. The export makes the page's
 single `GET orders` list request for that range and keeps orders whose
 `createdAt` falls inside it, oldest first. The list API filters on last update,
 so an order last updated after the range ends is not included. Changing the
-market or fields does not reload. **CA · All** includes both Canadian store
-views. The line above the buttons shows the order count and the sum of order
-totals per currency, for all order states.
+market, statuses or fields does not reload. **CA · All** includes both Canadian
+store views.
+
+**Status** lists every order status in the range, with its count for the
+selected market. Only `payment_completed` is selected each time the dialog
+opens; select more statuses to include them. The status selection filters both
+the file and the line above the buttons, which shows the order count and the sum
+of order totals.
+
+With a single market, **Download CSV** saves one file. With **All markets**,
+**Download ZIP** saves one CSV per country (US, CA with both store views, MX)
+for every country with orders in the range. A country with no orders in the
+selected statuses gets a file with only the header row. The line above the
+buttons shows each country's count and total.
 
 Fields default to Order ID, Order date, Order total, Currency and Order status.
 The selection is remembered in the browser, and columns always follow the
@@ -53,7 +64,10 @@ dialog's order. Every value comes from the order list metadata:
 The file is UTF-8 with a byte order mark so spreadsheets read accented text and
 `CA · EN` correctly. Text cells that start with `=`, `+`, `-` or `@` get a
 leading `'` so spreadsheets do not evaluate them as formulas. File names follow
-`orders-{market}-{from}-to-{to}-{environment}.csv`.
+`orders-{market}-{from}-to-{to}-{environment}.csv`; a ZIP is named
+`orders-all-markets-{from}-to-{to}-{environment}.zip` and contains
+`orders-{country}-{from}-to-{to}-{environment}.csv` files. The ZIP is written in
+the browser without compression (`commerce-zip.js`).
 
 ## Coupon code edits
 
