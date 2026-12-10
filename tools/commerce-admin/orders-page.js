@@ -12,6 +12,7 @@ import { createDetailModalHeaderCloseAndJson } from './commerce-detail-modal-jso
 import { PB_ORG, PB_SITE } from './commerce-pbus-config.js';
 import { escapeHtml, showToast } from './commerce-otp-ui.js';
 import { highlightMatch } from './search-highlight.js';
+import { zipFiles } from './commerce-zip.js';
 import {
   buildOverlayItems,
   labelEntries,
@@ -368,6 +369,62 @@ export const ORDER_SUMMARY_FIELDS = [
 /** The fields requested for order/revenue reconciliation; used until the user picks others. */
 export const DEFAULT_ORDER_SUMMARY_FIELDS = ['id', 'createdAt', 'total', 'currency', 'state'];
 
+/** Statuses selected each time the order summary opens. */
+export const DEFAULT_ORDER_SUMMARY_STATUSES = ['payment_completed'];
+
+/** Order status as the page's State filter lists it (`pending` when missing). */
+function orderStatusKey(o) {
+  return (o?.state && String(o.state)) || 'pending';
+}
+
+/** Orders whose status is one of `statuses`. */
+export function filterByStatuses(orders, statuses) {
+  const wanted = new Set(statuses);
+  return orders.filter((o) => wanted.has(orderStatusKey(o)));
+}
+
+/**
+ * Status checkboxes for the order summary: every status in `orders` plus the defaults,
+ * alphabetically, each with its count in `marketOrders` (the orders of the selected market).
+ * @returns {{ status: string, count: number }[]}
+ */
+export function orderSummaryStatusOptions(orders, marketOrders) {
+  const counts = new Map();
+  marketOrders.forEach((o) => {
+    const status = orderStatusKey(o);
+    counts.set(status, (counts.get(status) || 0) + 1);
+  });
+  return [...new Set([...uniqueStates(orders), ...DEFAULT_ORDER_SUMMARY_STATUSES])]
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+    .map((status) => ({ status, count: counts.get(status) || 0 }));
+}
+
+/** Country of an order's ZIP file: `us`, `ca` (both store views), `mx`, or `other` without one. */
+function orderCountryKey(o) {
+  return String(o?.country || '').trim().toLowerCase() || 'other';
+}
+
+/**
+ * Orders split into one file per country, alphabetically. Every country in `countries` gets a
+ * file, even without matching orders, so a market with no orders in the selection is explicit.
+ * @returns {{ country: string, label: string, orders: object[] }[]}
+ */
+export function ordersByCountry(orders, countries = []) {
+  const groups = new Map([...new Set(countries)].map((country) => [country, []]));
+  orders.forEach((o) => {
+    const country = orderCountryKey(o);
+    if (!groups.has(country)) groups.set(country, []);
+    groups.get(country).push(o);
+  });
+  return [...groups.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([country, list]) => ({
+      country,
+      label: country === 'other' ? 'Other' : country.toUpperCase(),
+      orders: list,
+    }));
+}
+
 /** UTC ISO instant → `YYYY-MM-DD HH:mm:ss` in US Eastern time (`''` when missing or invalid). */
 export function formatEasternCsvDateTime(iso) {
   if (!isValidTimestamp(iso)) return '';
@@ -507,8 +564,8 @@ async function fetchOrdersBetween(since, until, signal) {
   return list;
 }
 
-function downloadTextFile(text, filename, type) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
@@ -551,7 +608,8 @@ function openOrderExportDialog(defaults = {}) {
           </div>
         </div>
         <div data-order-export-summary-content hidden>
-          <p class="pim-io-hint">Orders placed between these dates in US Eastern time, one row per order.</p>
+          <p class="pim-io-hint">Orders placed between these dates in US Eastern time, one row per order.
+            All markets downloads a ZIP with one CSV per country.</p>
           <div class="orders-export-summary-filters">
             <div class="orders-filter-field">
               <label class="orders-filter-label" for="orders-export-from">From</label>
@@ -567,8 +625,12 @@ function openOrderExportDialog(defaults = {}) {
             </div>
           </div>
           <fieldset class="orders-export-fields">
+            <legend class="orders-filter-label">Status</legend>
+            <div class="orders-export-status-options" data-order-export-statuses></div>
+          </fieldset>
+          <fieldset class="orders-export-fields">
             <legend class="orders-filter-label">Fields</legend>
-            <div class="orders-export-field-options">${fieldOptionsHtml}
+            <div class="orders-export-field-options" data-order-export-fields>${fieldOptionsHtml}
             </div>
           </fieldset>
           <p class="orders-export-summary-status" data-order-export-summary-status role="status" aria-live="polite"></p>
@@ -615,7 +677,8 @@ function openOrderExportDialog(defaults = {}) {
   const fromInput = dialog.querySelector('#orders-export-from');
   const toInput = dialog.querySelector('#orders-export-to');
   const marketSelect = dialog.querySelector('#orders-export-market');
-  const fieldInputs = [...dialog.querySelectorAll('.orders-export-field-options input')];
+  const statusOptions = dialog.querySelector('[data-order-export-statuses]');
+  const fieldInputs = [...dialog.querySelectorAll('[data-order-export-fields] input')];
   const summaryStatus = dialog.querySelector('[data-order-export-summary-status]');
   const summaryError = dialog.querySelector('[data-order-export-summary-error]');
   const summaryErrorText = dialog.querySelector('[data-order-export-summary-error-text]');
@@ -628,6 +691,7 @@ function openOrderExportDialog(defaults = {}) {
   let summaryRangeKey = '';
   let summaryController = null;
   let marketOptions = defaults.markets || [];
+  const selectedStatuses = new Set(DEFAULT_ORDER_SUMMARY_STATUSES);
 
   const close = () => dialog.close();
   dialog.addEventListener('close', () => {
@@ -655,17 +719,51 @@ function openOrderExportDialog(defaults = {}) {
 
   const selectedFields = () => fieldInputs.filter((i) => i.checked).map((i) => i.value);
 
+  /** Loaded orders in the selected market and statuses. */
+  const summarySelection = () => filterByStatuses(
+    filterByMarket(summaryOrders || [], marketSelect.value),
+    [...selectedStatuses],
+  );
+  /** ZIP files for All markets: one per country with any order in the range, even if empty. */
+  const summaryFiles = (orders) => ordersByCountry(
+    orders,
+    (summaryOrders || []).map(orderCountryKey),
+  );
+
+  /** Status checkboxes with counts for the selected market (no counts while loading). */
+  function renderStatusOptions() {
+    const options = summaryOrders
+      ? orderSummaryStatusOptions(summaryOrders, filterByMarket(summaryOrders, marketSelect.value))
+      : [...selectedStatuses].sort().map((status) => ({ status, count: null }));
+    statusOptions.innerHTML = options.map(({ status, count }) => `
+              <label class="orders-export-field-option">
+                <input type="checkbox" value="${escapeHtml(status)}"${selectedStatuses.has(status) ? ' checked' : ''} />
+                ${escapeHtml(status)}${count == null ? '' : ` <span class="orders-export-option-count">(${count.toLocaleString('en-US')})</span>`}
+              </label>`).join('');
+  }
+
   function renderSummary() {
+    const allMarkets = !marketSelect.value;
+    download.textContent = allMarkets ? 'Download ZIP' : 'Download CSV';
     if (!summaryOrders) {
       download.disabled = true;
       return;
     }
     summaryStatus.hidden = false;
-    const orders = filterByMarket(summaryOrders, marketSelect.value);
-    const marketLabel = marketSelect.value ? `${marketSelect.selectedOptions[0]?.textContent} ` : '';
-    if (!orders.length) summaryStatus.textContent = `No ${marketLabel}orders in this range`;
-    else if (!selectedFields().length) summaryStatus.textContent = 'Select at least one field';
-    else summaryStatus.textContent = orderSummaryText(orders);
+    const marketOrders = filterByMarket(summaryOrders, marketSelect.value);
+    const orders = summarySelection();
+    const marketLabel = allMarkets ? '' : `${marketSelect.selectedOptions[0]?.textContent} `;
+    let text;
+    if (!marketOrders.length) text = `No ${marketLabel}orders in this range`;
+    else if (!selectedStatuses.size) text = 'Select at least one status';
+    else if (!orders.length) text = `No ${marketLabel}orders with the selected statuses`;
+    else if (!selectedFields().length) text = 'Select at least one field';
+    else if (allMarkets) {
+      text = summaryFiles(orders)
+        .map(({ label, orders: group }) => `${label}: ${orderSummaryText(group)}`)
+        .join('\n');
+    } else text = orderSummaryText(orders);
+    summaryStatus.textContent = text;
     download.disabled = !orders.length || !selectedFields().length;
   }
 
@@ -699,6 +797,7 @@ function openOrderExportDialog(defaults = {}) {
     summaryOrders = null;
     download.disabled = true;
     summaryStatus.textContent = 'Loading orders…';
+    renderStatusOptions();
     try {
       const list = await fetchOrdersBetween(since, until, request.signal);
       if (request.signal.aborted) return;
@@ -709,6 +808,7 @@ function openOrderExportDialog(defaults = {}) {
       marketOptions = [...byKey.values()]
         .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
       fillMarketSelect(marketSelect, marketOptions, marketSelect.value);
+      renderStatusOptions();
       renderSummary();
     } catch (err) {
       if (request.signal.aborted) return;
@@ -735,7 +835,16 @@ function openOrderExportDialog(defaults = {}) {
   });
   fromInput.addEventListener('change', loadSummary);
   toInput.addEventListener('change', loadSummary);
-  marketSelect.addEventListener('change', renderSummary);
+  marketSelect.addEventListener('change', () => {
+    renderStatusOptions();
+    renderSummary();
+  });
+  statusOptions.addEventListener('change', (event) => {
+    const { value, checked } = event.target;
+    if (checked) selectedStatuses.add(value);
+    else selectedStatuses.delete(value);
+    renderSummary();
+  });
   dialog.querySelector('[data-order-export-summary-retry]').addEventListener('click', loadSummary);
   dialog.querySelector('[data-order-export-summary]').addEventListener('click', () => {
     showPane('summary');
@@ -746,12 +855,22 @@ function openOrderExportDialog(defaults = {}) {
   });
   download.addEventListener('click', () => {
     const fields = selectedFields();
-    const orders = filterByMarket(summaryOrders || [], marketSelect.value);
+    const orders = summarySelection();
     if (!orders.length || !fields.length) return;
-    const filename = commerceExportFilename(
-      `orders-${marketSelect.value || 'all-markets'}-${fromInput.value}-to-${toInput.value}.csv`,
-    );
-    downloadTextFile(orderSummaryCsv(orders, fields), filename, 'text/csv;charset=utf-8');
+    const range = `${fromInput.value}-to-${toInput.value}`;
+    let filename;
+    if (marketSelect.value) {
+      filename = commerceExportFilename(`orders-${marketSelect.value}-${range}.csv`);
+      const csv = orderSummaryCsv(orders, fields);
+      downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), filename);
+    } else {
+      filename = commerceExportFilename(`orders-all-markets-${range}.zip`);
+      const files = summaryFiles(orders).map(({ country, orders: group }) => ({
+        name: commerceExportFilename(`orders-${country}-${range}.csv`),
+        text: orderSummaryCsv(group, fields),
+      }));
+      downloadBlob(new Blob([zipFiles(files)], { type: 'application/zip' }), filename);
+    }
     showToast(`Downloaded ${filename}`, 'success');
   });
 
