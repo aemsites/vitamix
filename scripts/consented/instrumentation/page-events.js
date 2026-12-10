@@ -40,9 +40,15 @@ export async function fireProdView() {
   // window.selectedVariant is set synchronously during PDP decoration (default
   // variant, or the ?color= deep-linked one) — read it now since prodView fires
   // later, after Launch is ready, well after that assignment has happened.
-  setDigitalDataProductColor(window.selectedVariant?.options?.color);
+  const selectedColor = new URLSearchParams(window.location.search).get('color');
+  const linkedVariant = selectedColor && window.variants?.find(
+    (variant) => variant.options?.color?.replace(/\s+/g, '-').toLowerCase() === selectedColor.toLowerCase(),
+  );
+  const color = linkedVariant?.options?.color
+    || window.selectedVariant?.options?.color;
+  setDigitalDataProductColor(color);
 
-  if (!(await pushProductEvent('prodView', buildProductId(productName)))) {
+  if (!(await pushProductEvent('prodView', buildProductId(productName, color)))) {
     debugWarn('Adobe Analytics prodView skipped: Adobe Launch (_satellite) not available');
     return;
   }
@@ -82,7 +88,7 @@ let variantChangeTrackingInstalled = false;
 /**
  * Listen for PDP color swatch clicks and fire a variantSelect beacon with the
  * chosen color merged into digitalData.product[0].productInfo.color (Adobe
- * Launch eVar15 data source). The page-load default/deep-linked color is
+ * Analytics eVar30 data source). The page-load default/deep-linked color is
  * covered separately by fireProdView() reading window.selectedVariant.
  * @returns {void}
  */
@@ -93,10 +99,21 @@ export function trackVariantChange() {
   variantChangeTrackingInstalled = true;
 
   document.addEventListener('variant:change', (ev) => {
+    const color = ev.detail?.color;
+    if (!color) {
+      return;
+    }
+    // Keep the latest selection even if consent or Launch is not ready yet.
+    setDigitalDataProductColor(color);
     if (!hasMarketingConsent()) {
       return;
     }
-    pushProductColorEvent('variantSelect', ev.detail?.color);
+    whenSatelliteReady(() => {
+      // Discard superseded selections while Launch was loading.
+      if (window.selectedVariant?.options?.color === color) {
+        pushProductColorEvent('variantSelect', color);
+      }
+    }, 'variantSelect');
   });
 }
 

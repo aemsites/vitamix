@@ -161,11 +161,21 @@ export function getProductName() {
 }
 
 /**
- * @param {string} productName
+ * Build a product-syntax merchandising eVar30 assignment.
+ * @param {string} value
  * @returns {string}
  */
-export function buildProductId(productName) {
-  return `;${productName};;;;`;
+export function buildProductColorEvar(value) {
+  return value ? `eVar30=${value.replace(/[;,|]/g, ' ').trim()}` : '';
+}
+
+/**
+ * @param {string} productName
+ * @param {string} [color] Selected PDP color
+ * @returns {string}
+ */
+export function buildProductId(productName, color = '') {
+  return `;${productName};;;;${color ? buildProductColorEvar(`${productName} ${color}`) : ''}`;
 }
 
 /**
@@ -189,16 +199,18 @@ export function formatAnalyticsMoney(value) {
 }
 
 /**
- * Adobe Analytics checkout products string segment: ;{name};{qty};{lineTotal};;
+ * Adobe Analytics checkout products string segment: ;{name};{qty};{lineTotal};;{eVars}
  * @param {string} name
  * @param {number|string} qty
  * @param {number|string} unitPrice
+ * @param {string} [color] selected purchase color
  * @returns {string}
  */
-export function buildCheckoutProductLine(name, qty, unitPrice) {
+export function buildCheckoutProductLine(name, qty, unitPrice, color = '') {
   const quantity = formatAnalyticsQuantity(qty);
   const lineTotal = formatAnalyticsMoney(Number(qty) * Number(unitPrice));
-  return `;${name};${quantity};${lineTotal};;`;
+  const productColor = color ? buildProductColorEvar(`${name} ${color}`) : '';
+  return `;${name};${quantity};${lineTotal};;${productColor}`;
 }
 
 /**
@@ -231,14 +243,20 @@ export function normalizeCartItem(item) {
 
 /**
  * @param {object} item
- * @returns {{ name: string, qty: number, unitPrice: number }|null}
+ * @returns {{ name: string, qty: number, unitPrice: number, color: string }|null}
  */
 export function normalizePurchaseLineItem(item) {
   const name = `${item?.name || item?.productName || item?.title || item?.sku || ''}`.trim();
   const qty = Number(item.quantity ?? 0);
   const unitPrice = Number(item.price?.final ?? item.price ?? 0);
+  const color = String(
+    item.selectedOptions?.find((option) => option.id === 'color')?.value
+      || item.variant || item.color || '',
+  ).trim();
   if (!name || qty <= 0) return null;
-  return { name, qty, unitPrice };
+  return {
+    name, qty, unitPrice, color,
+  };
 }
 
 /**
@@ -272,11 +290,12 @@ export function parseStorageJson(raw) {
  * Adobe Analytics products string for scAdd (includes quantity).
  * @param {string} productName
  * @param {number|string} [quantity]
+ * @param {string} [color]
  * @returns {string}
  */
-export function buildCartProductId(productName, quantity = 1) {
+export function buildCartProductId(productName, quantity = 1, color = '') {
   const qty = Number(quantity) || 1;
-  return `;${productName};${qty};;;`;
+  return `;${productName};${qty};;;${color ? buildProductColorEvar(`${productName} ${color}`) : ''}`;
 }
 
 /**

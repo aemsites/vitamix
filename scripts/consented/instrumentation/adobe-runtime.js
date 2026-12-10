@@ -1,4 +1,9 @@
-import { debugLog, debugWarn } from './shared.js';
+import {
+  buildProductId,
+  debugLog,
+  debugWarn,
+  getProductName,
+} from './shared.js';
 
 /** Max wait for Launch/AppMeasurement to finish sending a beacon before navigation. */
 const BEACON_COMPLETE_TIMEOUT_MS = 2000;
@@ -30,6 +35,7 @@ function ensureDoPlugins(tracker) {
   if (!tracker || typeof tracker !== 'object') {
     return;
   }
+  tracker.usePlugins = true;
   if (tracker.doPlugins?.vitamixEds === true) {
     return;
   }
@@ -43,6 +49,8 @@ function ensureDoPlugins(tracker) {
       previousDoPlugins.call(this);
     }
     applyTrackingConfig(this);
+    // Product builders supply merchandising eVar30; suppress hit-level Launch mappings.
+    this.eVar30 = '';
   }
   vitamixEdsDoPlugins.vitamixEds = true;
   tracker.doPlugins = vitamixEdsDoPlugins;
@@ -497,6 +505,7 @@ export async function pushProductEvent(eventName, productID, { waitForBeacon = f
   delete window.digitalData.cart;
   const [existingProduct] = window.digitalData.product || [];
   window.digitalData.product = [{
+    ...existingProduct,
     productInfo: { ...existingProduct?.productInfo, productID },
   }];
 
@@ -505,7 +514,7 @@ export async function pushProductEvent(eventName, productID, { waitForBeacon = f
 
 /**
  * Merge the selected variant color into digitalData.product[0].productInfo (Adobe
- * Launch eVar15 data source), preserving any other productInfo fields already set
+ * Analytics eVar30 data source), preserving any other productInfo fields already set
  * (e.g. productID). Does not trigger a Launch event.
  * @param {string} color Human-readable selected color (e.g. "Polar White")
  * @returns {void}
@@ -516,16 +525,21 @@ export function setDigitalDataProductColor(color) {
   }
   window.digitalData = window.digitalData || {};
   const [existingProduct] = window.digitalData.product || [];
+  const productName = existingProduct?.productInfo?.productID?.split(';')[1];
   window.digitalData.product = [{
     ...existingProduct,
-    productInfo: { ...existingProduct?.productInfo, color },
+    productInfo: {
+      ...existingProduct?.productInfo,
+      color,
+      ...(productName ? { productID: buildProductId(productName, color) } : {}),
+    },
   }];
 }
 
 /**
  * Merge the selected variant color into digitalData.product[0].productInfo and
  * trigger a Launch direct-call rule so the color is sent on its own beacon
- * (Adobe eVar15 data source). Used for explicit color swatch selection.
+ * (Adobe eVar30 data source). Used for explicit color swatch selection.
  * @param {string} eventName Launch direct-call identifier (e.g. variantSelect)
  * @param {string} color Human-readable selected color (e.g. "Polar White")
  * @param {{ waitForBeacon?: boolean }} [options]
@@ -535,7 +549,14 @@ export async function pushProductColorEvent(eventName, color, { waitForBeacon = 
   if (!color) {
     return false;
   }
+  const productName = window.digitalData?.product?.[0]?.productInfo?.productID?.split(';')[1]
+    || getProductName();
+  if (!productName) {
+    debugWarn(`Adobe Analytics ${eventName} skipped: product name not found on PDP`);
+    return false;
+  }
   setDigitalDataProductColor(color);
+  window.digitalData.product[0].productInfo.productID = buildProductId(productName, color);
   return triggerLaunchEvent(eventName, window.digitalData.product, { waitForBeacon });
 }
 
