@@ -24,6 +24,37 @@ After completion, **Copy** copies the table, including its header, as TSV:
 Order number, Exists, Email, First name, Last name. Names use customer fields
 first, with billing-address fields as a fallback.
 
+## Order summary export
+
+On Orders, choose **Export… > Order summary** to download one CSV row per order
+placed in a date range. The dialog starts with the page's range and market.
+Dates are whole days in US Eastern time, whatever the browser time zone, and
+ranges are limited to 12 months, as on the page. The export makes the page's
+single `GET orders` list request for that range and keeps orders whose
+`createdAt` falls inside it, oldest first. The list API filters on last update,
+so an order last updated after the range ends is not included. Changing the
+market or fields does not reload. **CA · All** includes both Canadian store
+views. The line above the buttons shows the order count and the sum of order
+totals per currency, for all order states.
+
+Fields default to Order ID, Order date, Order total, Currency and Order status.
+The selection is remembered in the browser, and columns always follow the
+dialog's order. Every value comes from the order list metadata:
+
+- **Order ID** is the short order ID, the same ID the storefront sends to
+  Analytics as `purchaseID`.
+- **Order date** and **Last updated** are `YYYY-MM-DD HH:mm:ss` in Eastern time.
+- **Order total** is `payment.amount`. **Items subtotal** is the sum of line-item
+  prices, before tax and shipping.
+- **Currency** is derived from the market (USD, CAD or MXN). The list metadata
+  has no currency of its own.
+- **Sync status** is Synced, Pending or the sync error.
+
+The file is UTF-8 with a byte order mark so spreadsheets read accented text and
+`CA · EN` correctly. Text cells that start with `=`, `+`, `-` or `@` get a
+leading `'` so spreadsheets do not evaluate them as formulas. File names follow
+`orders-{market}-{from}-to-{to}-{environment}.csv`.
+
 ## Coupon code edits
 
 The codes grid shows only codes, alongside checkboxes for bulk deletion. Clicking

@@ -2,7 +2,8 @@
  * Orders list — ProductBus API (helix productbus-admin/orders.js pattern).
  * Row opens a detail dialog (human-readable order + journal); Edit saves via PUT / PATCH.
  */
-import { apiFetch, getApiEnvironment } from './commerce-otp-api.js';
+import { apiFetch, commerceExportFilename, getApiEnvironment } from './commerce-otp-api.js';
+import { ET_TIMEZONE, easternCivilToUtc } from './commerce-eastern-time.js';
 import waitForCommerceAuthReady from './commerce-wait-auth-ready.js';
 import { putOrPatchResource } from './commerce-resource-save.js';
 import { openOrderContactEditDialog } from './order-contact-edit-dialog.js';
@@ -324,8 +325,212 @@ function getOrderNodeForDisplay(payload) {
   return null;
 }
 
-function openOrderExportDialog() {
+/** Order summary CSV preference: the selected field keys, kept per browser. */
+const ORDER_SUMMARY_FIELDS_STORAGE_KEY = 'commerce-admin-orders-summary-fields';
+
+/** `YYYY-MM-DD HH:mm:ss` parts in US Eastern time for CSV dates. */
+const EASTERN_CSV_DATE_FORMAT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: ET_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+
+/**
+ * Order summary CSV columns, in file order. Every value comes from the order list metadata,
+ * so an export needs one list request regardless of the fields selected.
+ * `option` labels the dialog checkbox; `header` (when different) labels the CSV column.
+ */
+export const ORDER_SUMMARY_FIELDS = [
+  { key: 'id', option: 'Order ID', value: (o) => orderIdForDisplay(o) },
+  {
+    key: 'createdAt', option: 'Order date', header: 'Order date (ET)', value: (o) => formatEasternCsvDateTime(o.createdAt),
+  },
+  { key: 'total', option: 'Order total', value: (o) => csvMoney(o.total) },
+  { key: 'currency', option: 'Currency', value: (o) => currencyForMarketKey(orderMarketKey(o)) },
+  { key: 'state', option: 'Order status', value: (o) => String(o.state || 'pending') },
+  { key: 'market', option: 'Market', value: (o) => (o.country ? orderMarketLabel(o) : '') },
+  { key: 'subtotal', option: 'Items subtotal', value: (o) => csvMoney(o.subtotal) },
+  { key: 'itemCount', option: 'Item count', value: (o) => o.itemCount ?? '' },
+  { key: 'coupon', option: 'Coupon', value: (o) => orderCouponCodes(o).join(' ') },
+  { key: 'paymentMethod', option: 'Payment method', value: (o) => o.paymentMethod ?? '' },
+  { key: 'email', option: 'Email', value: (o) => o.email ?? '' },
+  { key: 'sync', option: 'Sync status', value: (o) => orderSyncStatusText(o) },
+  {
+    key: 'updatedAt', option: 'Last updated', header: 'Last updated (ET)', value: (o) => formatEasternCsvDateTime(o.updatedAt),
+  },
+];
+
+/** The fields requested for order/revenue reconciliation; used until the user picks others. */
+export const DEFAULT_ORDER_SUMMARY_FIELDS = ['id', 'createdAt', 'total', 'currency', 'state'];
+
+/** UTC ISO instant → `YYYY-MM-DD HH:mm:ss` in US Eastern time (`''` when missing or invalid). */
+export function formatEasternCsvDateTime(iso) {
+  if (!isValidTimestamp(iso)) return '';
+  const parts = EASTERN_CSV_DATE_FORMAT.formatToParts(new Date(iso));
+  const get = (type) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}:${get('second')}`;
+}
+
+/** Plain `123.45` for spreadsheets; non-numeric values pass through, blanks stay blank. */
+function csvMoney(value) {
+  if (value == null || String(value).trim() === '') return '';
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toFixed(2) : String(value).trim();
+}
+
+/** Text form of the table's Sync Status cell. */
+function orderSyncStatusText(o) {
+  const syncError = o.syncError ?? o.custom?.syncError;
+  if (syncError != null) {
+    return `Error: ${typeof syncError === 'object' ? JSON.stringify(syncError) : String(syncError)}`;
+  }
+  if (isValidTimestamp(o.syncedAt ?? o.custom?.syncedAt)) return 'Synced';
+  const state = String(o.state || '').toLowerCase().replace(/\s+/g, '_');
+  return state === 'payment_cancelled' || state === 'payment_processing' ? '' : 'Pending';
+}
+
+/** One RFC 4180 cell. Text starting like a formula gets a leading `'` so spreadsheets show it. */
+function csvCell(value) {
+  let text = value == null ? '' : String(value);
+  if (/^[=+\-@\t\r]/.test(text) && !/^-?\d+(\.\d+)?$/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/**
+ * Order summary CSV, oldest order first, columns in {@link ORDER_SUMMARY_FIELDS} order.
+ * Starts with a UTF-8 byte order mark so spreadsheets read `CA · EN` correctly.
+ * @param {object[]} orders order list entries
+ * @param {string[]} fieldKeys selected {@link ORDER_SUMMARY_FIELDS} keys
+ * @returns {string}
+ */
+export function orderSummaryCsv(orders, fieldKeys) {
+  const fields = ORDER_SUMMARY_FIELDS.filter((f) => fieldKeys.includes(f.key));
+  const sorted = [...orders].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+  );
+  const lines = [
+    fields.map((f) => f.header || f.option),
+    ...sorted.map((o) => fields.map((f) => f.value(o))),
+  ].map((cells) => cells.map(csvCell).join(','));
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
+}
+
+/**
+ * `180 orders totaling 41,233.10 USD` (one total per currency, for orders with a known market).
+ * @param {object[]} orders
+ * @returns {string}
+ */
+export function orderSummaryText(orders) {
+  const cents = new Map();
+  orders.forEach((o) => {
+    const currency = currencyForMarketKey(orderMarketKey(o));
+    const amount = Number(o.total);
+    if (!currency || o.total == null || String(o.total).trim() === '' || !Number.isFinite(amount)) return;
+    cents.set(currency, (cents.get(currency) || 0) + Math.round(amount * 100));
+  });
+  const count = `${orders.length.toLocaleString('en-US')} ${orders.length === 1 ? 'order' : 'orders'}`;
+  const totals = [...cents.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([currency, sum]) => `${(sum / 100).toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })} ${currency}`);
+  if (!totals.length) return count;
+  const last = totals.pop();
+  return `${count} totaling ${totals.length ? `${totals.join(', ')} and ` : ''}${last}`;
+}
+
+/**
+ * Whole `YYYY-MM-DD` days in US Eastern time → UTC ISO `since`/`until` (`until` is exclusive),
+ * independent of the browser time zone.
+ */
+export function easternDayRangeToUtcQuery(fromValue, toValue) {
+  const [fy, fm, fd] = fromValue.split('-').map(Number);
+  const [ty, tm, td] = toValue.split('-').map(Number);
+  const next = new Date(Date.UTC(ty, tm - 1, td + 1));
+  return {
+    since: easternCivilToUtc(fy, fm, fd, 0, 0, 0).toISOString(),
+    until: easternCivilToUtc(
+      next.getUTCFullYear(),
+      next.getUTCMonth() + 1,
+      next.getUTCDate(),
+      0,
+      0,
+      0,
+    ).toISOString(),
+  };
+}
+
+/** Orders whose `createdAt` falls in `[since, until)`. */
+export function ordersCreatedBetween(orders, since, until) {
+  const lo = new Date(since).getTime();
+  const hi = new Date(until).getTime();
+  return orders.filter((o) => {
+    const t = new Date(o?.createdAt).getTime();
+    return t >= lo && t < hi;
+  });
+}
+
+function readOrderSummaryFields() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(ORDER_SUMMARY_FIELDS_STORAGE_KEY) || 'null');
+    const keys = Array.isArray(stored)
+      ? ORDER_SUMMARY_FIELDS.map((f) => f.key).filter((key) => stored.includes(key))
+      : [];
+    return keys.length ? keys : DEFAULT_ORDER_SUMMARY_FIELDS;
+  } catch {
+    return DEFAULT_ORDER_SUMMARY_FIELDS;
+  }
+}
+
+function saveOrderSummaryFields(keys) {
+  try {
+    localStorage.setItem(ORDER_SUMMARY_FIELDS_STORAGE_KEY, JSON.stringify(keys));
+  } catch {
+    /* Storage unavailable: the selection lasts until the dialog closes. */
+  }
+}
+
+/** `GET orders` for the admin list (`since`/`until` are UTC ISO instants). */
+async function fetchOrdersBetween(since, until, signal) {
+  const qs = new URLSearchParams({ since, until });
+  const resp = await apiFetch(PB_ORG, PB_SITE, `orders?${qs}`, { method: 'GET', signal });
+  if (!resp.ok) throw new Error(await readRespError(resp));
+  const data = await resp.json();
+  const list = data.orders || data || [];
+  if (!Array.isArray(list)) throw new Error('Unexpected orders response shape');
+  return list;
+}
+
+function downloadTextFile(text, filename, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * @param {{
+ *   from?: string, to?: string, market?: string, markets?: { key: string, label: string }[]
+ * }} [defaults] page filters the order summary starts from: `YYYY-MM-DD` days, the selected
+ *   market key and the page's market options
+ */
+function openOrderExportDialog(defaults = {}) {
   const headers = ['Order number', 'Exists', 'Email', 'First name', 'Last name'];
+  const fieldOptionsHtml = ORDER_SUMMARY_FIELDS.map((f) => `
+              <label class="orders-export-field-option">
+                <input type="checkbox" value="${escapeHtml(f.key)}" /> ${escapeHtml(f.option)}
+              </label>`).join('');
   const dialog = document.createElement('dialog');
   dialog.className = 'pim-io-dialog orders-export-dialog';
   dialog.setAttribute('aria-labelledby', 'orders-export-title');
@@ -335,11 +540,42 @@ function openOrderExportDialog() {
         <h2 class="pim-io-title" id="orders-export-title">Export orders</h2>
         <div class="pim-io-choice" data-order-export-choice>
           <div class="pim-io-choice-options">
+            <button type="button" class="pim-io-choice-option" data-order-export-summary>
+              <strong>Order summary</strong>
+              <span>Download order dates, totals and status for a date range as CSV.</span>
+            </button>
             <button type="button" class="pim-io-choice-option" data-order-export-customers>
               <strong>Bulk customer export</strong>
               <span>Look up order numbers and copy their customer details to a spreadsheet.</span>
             </button>
           </div>
+        </div>
+        <div data-order-export-summary-content hidden>
+          <p class="pim-io-hint">Orders placed between these dates in US Eastern time, one row per order.</p>
+          <div class="orders-export-summary-filters">
+            <div class="orders-filter-field">
+              <label class="orders-filter-label" for="orders-export-from">From</label>
+              <input type="date" id="orders-export-from" class="orders-date-input" />
+            </div>
+            <div class="orders-filter-field">
+              <label class="orders-filter-label" for="orders-export-to">To</label>
+              <input type="date" id="orders-export-to" class="orders-date-input" />
+            </div>
+            <div class="orders-filter-field">
+              <label class="orders-filter-label" for="orders-export-market">Market</label>
+              <select id="orders-export-market" class="pim-index-select orders-filter-select orders-market-select"></select>
+            </div>
+          </div>
+          <fieldset class="orders-export-fields">
+            <legend class="orders-filter-label">Fields</legend>
+            <div class="orders-export-field-options">${fieldOptionsHtml}
+            </div>
+          </fieldset>
+          <p class="orders-export-summary-status" data-order-export-summary-status role="status" aria-live="polite"></p>
+          <p class="orders-error" data-order-export-summary-error role="alert" hidden>
+            <span data-order-export-summary-error-text></span>
+            <button type="button" class="coupons-link-button" data-order-export-summary-retry>Try again</button>
+          </p>
         </div>
         <div data-order-export-content hidden>
           <p class="pim-io-hint">Paste order numbers (one per line, or separated by spaces, tabs or commas).
@@ -361,10 +597,12 @@ function openOrderExportDialog() {
         <button type="button" class="coupons-btn" data-order-export-back hidden>Back</button>
         <button type="button" class="coupons-btn coupons-btn-primary" data-order-export-fetch hidden disabled>Fetch customers</button>
         <button type="button" class="coupons-btn coupons-btn-primary" data-order-export-copy hidden>Copy</button>
+        <button type="button" class="coupons-btn coupons-btn-primary" data-order-export-download hidden disabled>Download CSV</button>
       </div>
     </div>`;
   const choice = dialog.querySelector('[data-order-export-choice]');
   const content = dialog.querySelector('[data-order-export-content]');
+  const summaryContent = dialog.querySelector('[data-order-export-summary-content]');
   const title = dialog.querySelector('#orders-export-title');
   const input = dialog.querySelector('#orders-export-numbers');
   const progress = dialog.querySelector('[data-order-export-progress]');
@@ -373,13 +611,28 @@ function openOrderExportDialog() {
   const back = dialog.querySelector('[data-order-export-back]');
   const fetchButton = dialog.querySelector('[data-order-export-fetch]');
   const copy = dialog.querySelector('[data-order-export-copy]');
+  const download = dialog.querySelector('[data-order-export-download]');
+  const fromInput = dialog.querySelector('#orders-export-from');
+  const toInput = dialog.querySelector('#orders-export-to');
+  const marketSelect = dialog.querySelector('#orders-export-market');
+  const fieldInputs = [...dialog.querySelectorAll('.orders-export-field-options input')];
+  const summaryStatus = dialog.querySelector('[data-order-export-summary-status]');
+  const summaryError = dialog.querySelector('[data-order-export-summary-error]');
+  const summaryErrorText = dialog.querySelector('[data-order-export-summary-error-text]');
   const controller = new AbortController();
   const rows = [];
   const orderNumbers = () => input.value.split(/[\s,;]+/).filter(Boolean);
+  /** Orders created in the loaded range (all markets), or null while loading or after a failure. */
+  let summaryOrders = null;
+  /** `since|until` of `summaryOrders` (or of the request in flight). */
+  let summaryRangeKey = '';
+  let summaryController = null;
+  let marketOptions = defaults.markets || [];
 
   const close = () => dialog.close();
   dialog.addEventListener('close', () => {
     controller.abort();
+    summaryController?.abort();
     dialog.remove();
   }, { once: true });
   dialog.querySelector('[data-order-export-close]').addEventListener('click', close);
@@ -387,22 +640,126 @@ function openOrderExportDialog() {
     if (event.target === dialog) close();
   });
   wireDialogEscapeDismiss(dialog, close);
+
+  const titles = { choice: 'Export orders', customers: 'Bulk customer export', summary: 'Order summary' };
+  function showPane(pane) {
+    choice.hidden = pane !== 'choice';
+    content.hidden = pane !== 'customers';
+    summaryContent.hidden = pane !== 'summary';
+    back.hidden = pane === 'choice';
+    fetchButton.hidden = pane !== 'customers';
+    copy.hidden = true;
+    download.hidden = pane !== 'summary';
+    title.textContent = titles[pane];
+  }
+
+  const selectedFields = () => fieldInputs.filter((i) => i.checked).map((i) => i.value);
+
+  function renderSummary() {
+    if (!summaryOrders) {
+      download.disabled = true;
+      return;
+    }
+    summaryStatus.hidden = false;
+    const orders = filterByMarket(summaryOrders, marketSelect.value);
+    const marketLabel = marketSelect.value ? `${marketSelect.selectedOptions[0]?.textContent} ` : '';
+    if (!orders.length) summaryStatus.textContent = `No ${marketLabel}orders in this range`;
+    else if (!selectedFields().length) summaryStatus.textContent = 'Select at least one field';
+    else summaryStatus.textContent = orderSummaryText(orders);
+    download.disabled = !orders.length || !selectedFields().length;
+  }
+
+  async function loadSummary() {
+    summaryError.hidden = true;
+    summaryStatus.hidden = false;
+    if (!fromInput.value || !toInput.value) {
+      summaryController?.abort();
+      summaryOrders = null;
+      summaryRangeKey = '';
+      summaryStatus.textContent = 'Choose a start and end date';
+      download.disabled = true;
+      return;
+    }
+    const range = normalizeDateRange(
+      fromDateInputValue(fromInput.value),
+      fromDateInputValue(toInput.value),
+    );
+    fromInput.value = toDateInputValue(range.from);
+    toInput.value = toDateInputValue(range.to);
+    const { since, until } = easternDayRangeToUtcQuery(fromInput.value, toInput.value);
+    const rangeKey = `${since}|${until}`;
+    if (rangeKey === summaryRangeKey) {
+      renderSummary();
+      return;
+    }
+    summaryController?.abort();
+    const request = new AbortController();
+    summaryController = request;
+    summaryRangeKey = rangeKey;
+    summaryOrders = null;
+    download.disabled = true;
+    summaryStatus.textContent = 'Loading orders…';
+    try {
+      const list = await fetchOrdersBetween(since, until, request.signal);
+      if (request.signal.aborted) return;
+      summaryOrders = ordersCreatedBetween(list, since, until);
+      const byKey = new Map(
+        [...marketOptions, ...uniqueMarkets(summaryOrders)].map((m) => [m.key, m]),
+      );
+      marketOptions = [...byKey.values()]
+        .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+      fillMarketSelect(marketSelect, marketOptions, marketSelect.value);
+      renderSummary();
+    } catch (err) {
+      if (request.signal.aborted) return;
+      summaryRangeKey = '';
+      summaryStatus.hidden = true;
+      summaryErrorText.textContent = `Could not load orders: ${err.message}.`;
+      summaryError.hidden = false;
+    }
+  }
+
+  const today = toDateInputValue(todayLocalMidnight());
+  fromInput.max = today;
+  toInput.max = today;
+  fromInput.value = defaults.from || '';
+  toInput.value = defaults.to || '';
+  fillMarketSelect(marketSelect, marketOptions, defaults.market || '');
+  const initialFields = readOrderSummaryFields();
+  fieldInputs.forEach((fieldInput) => {
+    fieldInput.checked = initialFields.includes(fieldInput.value);
+    fieldInput.addEventListener('change', () => {
+      saveOrderSummaryFields(selectedFields());
+      renderSummary();
+    });
+  });
+  fromInput.addEventListener('change', loadSummary);
+  toInput.addEventListener('change', loadSummary);
+  marketSelect.addEventListener('change', renderSummary);
+  dialog.querySelector('[data-order-export-summary-retry]').addEventListener('click', loadSummary);
+  dialog.querySelector('[data-order-export-summary]').addEventListener('click', () => {
+    showPane('summary');
+    loadSummary();
+    // Move focus off the hidden choice button without selecting a date segment.
+    title.tabIndex = -1;
+    title.focus();
+  });
+  download.addEventListener('click', () => {
+    const fields = selectedFields();
+    const orders = filterByMarket(summaryOrders || [], marketSelect.value);
+    if (!orders.length || !fields.length) return;
+    const filename = commerceExportFilename(
+      `orders-${marketSelect.value || 'all-markets'}-${fromInput.value}-to-${toInput.value}.csv`,
+    );
+    downloadTextFile(orderSummaryCsv(orders, fields), filename, 'text/csv;charset=utf-8');
+    showToast(`Downloaded ${filename}`, 'success');
+  });
+
   dialog.querySelector('[data-order-export-customers]').addEventListener('click', () => {
-    choice.hidden = true;
-    content.hidden = false;
-    back.hidden = false;
-    fetchButton.hidden = false;
-    title.textContent = 'Bulk customer export';
+    showPane('customers');
     input.focus();
   });
-  back.addEventListener('click', () => {
-    choice.hidden = false;
-    content.hidden = true;
-    back.hidden = true;
-    fetchButton.hidden = true;
-    copy.hidden = true;
-    title.textContent = 'Export orders';
-  });
+  back.addEventListener('click', () => showPane('choice'));
 
   const reset = () => {
     rows.length = 0;
@@ -2163,7 +2520,7 @@ async function init() {
   const exportButton = document.getElementById('orders-export');
   if (exportButton) {
     exportButton.disabled = false;
-    exportButton.addEventListener('click', openOrderExportDialog);
+    exportButton.addEventListener('click', () => openOrderExportDialog(orderExportDefaults()));
   }
   const initialMarket = getUrlParam('market') || '';
   const initialState = getUrlParam('state');
@@ -2231,17 +2588,31 @@ async function init() {
     });
   }
 
+  /** Calendar days (`YYYY-MM-DD`) of the currently selected range control. */
+  function currentRangeDays() {
+    if (rangeSel.value === 'custom' && rangeFromInput.value && rangeToInput.value) {
+      return { from: rangeFromInput.value, to: rangeToInput.value };
+    }
+    const today = todayLocalMidnight();
+    const months = rangeSel.value === '3m' ? 3 : 1;
+    return { from: toDateInputValue(addMonthsLocal(today, -months)), to: toDateInputValue(today) };
+  }
+
   /** since/until for the currently selected range control, as UTC ISO instants. */
   function currentSinceUntil() {
-    const today = todayLocalMidnight();
-    if (rangeSel.value === '3m') return dateRangeToUtcQuery(addMonthsLocal(today, -3), today);
-    if (rangeSel.value === 'custom' && rangeFromInput.value && rangeToInput.value) {
-      return dateRangeToUtcQuery(
-        fromDateInputValue(rangeFromInput.value),
-        fromDateInputValue(rangeToInput.value),
-      );
-    }
-    return dateRangeToUtcQuery(addMonthsLocal(today, -1), today);
+    const { from, to } = currentRangeDays();
+    return dateRangeToUtcQuery(fromDateInputValue(from), fromDateInputValue(to));
+  }
+
+  /** The page's range, market and market options, for the order summary export. */
+  function orderExportDefaults() {
+    return {
+      ...currentRangeDays(),
+      market: marketSel.value,
+      markets: [...marketSel.options]
+        .filter((option) => option.value)
+        .map((option) => ({ key: option.value, label: option.textContent })),
+    };
   }
 
   /** Inclusive calendar-day span of the currently selected range (`until` is exclusive, so -1). */
@@ -2275,13 +2646,7 @@ async function init() {
 
   async function fetchOrdersForRange() {
     const { since, until } = currentSinceUntil();
-    const qs = new URLSearchParams({ since, until });
-    const resp = await apiFetch(PB_ORG, PB_SITE, `orders?${qs}`, { method: 'GET' });
-    if (!resp.ok) throw new Error(await readRespError(resp));
-    const data = await resp.json();
-    const list = data.orders || data || [];
-    if (!Array.isArray(list)) throw new Error('Unexpected orders response shape');
-    return list;
+    return fetchOrdersBetween(since, until);
   }
 
   /**

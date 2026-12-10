@@ -43,6 +43,46 @@
   overflow-wrap: anywhere;
 }
 
+/* Order summary export: page filter controls above a grid of field checkboxes */
+.orders-export-summary-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin-bottom: 20px;
+}
+
+.orders-export-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.orders-export-fields legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+
+.orders-export-field-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 8px 16px;
+}
+
+.orders-export-summary-status {
+  min-height: 20px;
+  margin: 20px 0 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: #202223;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-order-export-summary-content] .orders-error {
+  margin: 12px 0 0;
+}
+
 /* Toolbar: filter row above the chart (search moved to its own row below the chart) */
 .orders-toolbar.pim-toolbar {
   flex-wrap: wrap;
@@ -446,7 +486,8 @@
   gap: 12px;
 }
 
-.orders-overlay-toggle {
+.orders-overlay-toggle,
+.orders-export-field-option {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1077,4 +1118,11 @@
   font-size: 12px;
   font-weight: 600;
   color: #6d7175;
+}
+
+@media (width <= 640px) {
+  /* Stacked From/To/Market rows: align the controls in one column */
+  .orders-export-summary-filters .orders-filter-label {
+    min-width: 52px;
+  }
 }
