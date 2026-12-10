@@ -38,7 +38,23 @@ function attachSocialClickTracking(element, eventName) {
   element.addEventListener('click', () => {
     if (!hasMarketingConsent()) return;
 
+    const platform = (
+      element.getAttribute('title') || ''
+    ).trim().toLowerCase();
+
     whenSatelliteReady(async () => {
+      if (eventName === 'socialMediaFollow') {
+        window.digitalData ??= {};
+        window.digitalData.social ??= {};
+        window.digitalData.social.socialInfo ??= {};
+
+        window.digitalData.social.socialInfo.socialMediaPlatform =
+          platform;
+
+        window.digitalData.social.socialInfo.socialMediaPlatformmerch =
+          platform;
+      }
+
       await triggerLaunchEvent(eventName, { element });
       debugLog(`Adobe Analytics ${eventName} fired`);
     }, eventName);
