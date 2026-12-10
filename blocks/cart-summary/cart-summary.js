@@ -12,7 +12,9 @@ import { initIDMe, syncIDMeVisibility } from '../../scripts/commerce/idme.js';
 import { getLocaleAndLanguage } from '../../scripts/scripts.js';
 import { createCheckedOrder } from '../../scripts/commerce/order-details.js';
 import { isLoggedIn } from '../../scripts/auth-api.js';
-import { warmRecaptchaOnInteraction } from '../../scripts/recaptcha.js';
+// Namespace import: a cached base `recaptcha.js` lacks `warmRecaptchaOnInteraction`,
+// and a named import of it would stop this block from linking after a deployment.
+import * as recaptchaApi from '../../scripts/recaptcha.js';
 import {
   getCoupons, getManualCoupon, getAutoCoupons, setManualCoupon, removeCoupon,
   getCouponRequestFields, clearCoupons, getCouponErrorCode, updateAffiliateStatus,
@@ -534,7 +536,7 @@ export default async function decorate(block) {
     // Express previews need a reCAPTCHA token (signed-out shoppers only). Start
     // the SDK download on the first interaction so a slow connection has a
     // head start before the wallet sheet asks for one; LCP is final by then.
-    if (!isLoggedIn()) warmRecaptchaOnInteraction();
+    if (!isLoggedIn()) recaptchaApi.warmRecaptchaOnInteraction?.();
   }
 
   if (getLocaleAndLanguage().locale === 'us') {

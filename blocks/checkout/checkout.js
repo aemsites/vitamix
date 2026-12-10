@@ -22,7 +22,9 @@ import { formStateKey, saveFormState, restoreFormState } from './checkout-sessio
 import { logOperation, getCheckoutId } from '../../scripts/operations-log.js';
 import { getLocaleAndLanguage } from '../../scripts/scripts.js';
 import { isLoggedIn } from '../../scripts/auth-api.js';
-import { warmRecaptchaOnInteraction } from '../../scripts/recaptcha.js';
+// Namespace import: a cached base `recaptcha.js` lacks `warmRecaptchaOnInteraction`,
+// and a named import of it would stop this block from linking after a deployment.
+import * as recaptchaApi from '../../scripts/recaptcha.js';
 import {
   prefillDefaultShippingAddress,
   watchCustomerAddressPrefill,
@@ -228,7 +230,7 @@ export default async function decorate(block) {
   // Shipping previews and order creation need a reCAPTCHA token (signed-out
   // shoppers only). Start the SDK download on the first interaction so a slow
   // connection has a head start; LCP is final by then.
-  if (!isLoggedIn()) warmRecaptchaOnInteraction();
+  if (!isLoggedIn()) recaptchaApi.warmRecaptchaOnInteraction?.();
 
   logOperation('checkout-start', {
     checkoutId: getCheckoutId(),

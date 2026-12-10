@@ -169,7 +169,11 @@ const ISSUE_FIELDS = {
 };
 
 /**
- * Focuses the first form field named by an order-details error.
+ * Focuses the first form field named by an order-details error. Completed
+ * sections are collapsed with `is-collapsed` (`display: none`), where `focus()`
+ * does nothing, so the field's section is expanded first, as `validateForm` does.
+ * The steps stay local because a new `checkout-validation.js` export would not
+ * link against a browser-cached base module during a deployment.
  * @param {HTMLFormElement} form
  * @param {Array<{ section: string, field: string }>} issues
  */
@@ -180,7 +184,13 @@ function focusIssueField(form, issues = []) {
     return ISSUE_FIELDS[field] ? `${prefix}${ISSUE_FIELDS[field]}` : null;
   }).filter(Boolean);
   const input = names.map((name) => form.elements?.[name]).find((el) => el && !el.closest?.('[hidden]'));
-  input?.focus?.();
+  if (!input) return;
+  const section = input.closest?.('.form-section');
+  if (section?.classList?.contains('is-collapsed')) {
+    section.querySelector('.section-edit-btn')?.click();
+  }
+  input.focus?.();
+  section?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
 }
 
 /**

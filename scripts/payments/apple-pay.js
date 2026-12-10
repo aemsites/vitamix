@@ -1,10 +1,12 @@
 import {
   estimateExpressCheckout,
   getCustomerTimezone,
-  isRecaptchaError,
   parsePreview,
   validateApplePayMerchant,
 } from '../commerce-api.js';
+// Namespace import for `isRecaptchaError`: a cached base `commerce-api.js` lacks
+// it, and a named import would stop this module from linking after a deployment.
+import * as commerceApi from '../commerce-api.js';
 import { getUser, isLoggedIn } from '../auth-api.js';
 import { logOperation, getCheckoutId } from '../operations-log.js';
 import resolvePaymentFailureMessage from '../payment-failure.js';
@@ -50,6 +52,18 @@ const RECAPTCHA_ERROR_FALLBACK = 'Unable to complete checkout. Please refresh th
  */
 function recaptchaErrorMessage(callbacks) {
   return callbacks.strings?.errorRecaptcha || RECAPTCHA_ERROR_FALLBACK;
+}
+
+/**
+ * Whether `err` is a reCAPTCHA rejection. Uses the shared `isRecaptchaError`
+ * when the loaded `commerce-api.js` has it, otherwise the `x-error` header
+ * check that a cached base module supports.
+ * @param {*} err
+ * @returns {boolean}
+ */
+function isRecaptchaError(err) {
+  if (typeof commerceApi.isRecaptchaError === 'function') return commerceApi.isRecaptchaError(err);
+  return Boolean(err?.errorHeader?.toLowerCase().includes('recaptcha'));
 }
 
 async function loadSdk() {

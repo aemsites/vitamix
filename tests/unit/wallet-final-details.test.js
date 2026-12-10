@@ -683,4 +683,38 @@ describe('form recovery from API field errors', () => {
     assert.equal(form.elements['shipping-zip'].focused, true);
     assert.equal(form.elements['shipping-city'].focused, undefined);
   });
+
+  /** Put `input` in a fake `.form-section`; `events` records expand/focus/scroll order. */
+  function inSection(input, { collapsed }) {
+    const events = [];
+    const section = {
+      collapsed,
+      classList: { contains: (name) => name === 'is-collapsed' && section.collapsed },
+      querySelector: (selector) => (selector === '.section-edit-btn' ? {
+        click() { section.collapsed = false; events.push('expand'); },
+      } : null),
+      scrollIntoView() { events.push('scroll'); },
+    };
+    Object.assign(input, {
+      closest: (selector) => (selector === '.form-section' ? section : null),
+      focus() { events.push(section.collapsed ? 'focus-while-collapsed' : 'focus'); },
+    });
+    return events;
+  }
+
+  test('expands a collapsed section before focusing the rejected field', async () => {
+    const { form, callbacks } = setup();
+    const events = inSection(form.elements['shipping-zip'], { collapsed: true });
+    const body = callbacks.buildOrderJSON(serialize(form));
+    await assert.rejects(callbacks.createOrder(body), { code: ORDER_DETAILS_INVALID });
+    assert.deepEqual(events, ['expand', 'focus', 'scroll']);
+  });
+
+  test('focuses a field in an expanded section without toggling it', async () => {
+    const { form, callbacks } = setup();
+    const events = inSection(form.elements['shipping-zip'], { collapsed: false });
+    const body = callbacks.buildOrderJSON(serialize(form));
+    await assert.rejects(callbacks.createOrder(body), { code: ORDER_DETAILS_INVALID });
+    assert.deepEqual(events, ['focus', 'scroll']);
+  });
 });

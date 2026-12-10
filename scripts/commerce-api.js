@@ -1,11 +1,10 @@
 import { getConfig } from './commerce-config.js';
 import { getToken } from './auth-api.js';
-import {
-  mintRecaptchaTokenDetailed,
-  RECAPTCHA_ACTIONS,
-  RECAPTCHA_HEADER,
-  RECAPTCHA_RETRY_MINT_TIMEOUT_MS,
-} from './recaptcha.js';
+// Namespace import, not named imports: a browser can keep a cached base
+// `recaptcha.js` for up to two hours after a deployment. A named import of an
+// export that module lacks would stop this module, and every cart and checkout
+// block that imports it, from linking. See `mintRecaptcha`.
+import * as recaptchaApi from './recaptcha.js';
 import { getLocaleAndLanguage, hasSimulatedDate, loggedFetch } from './scripts.js';
 import { logApiError, logNetworkError } from './operations-log.js';
 import { apiFetch } from './api-fetch.js';
@@ -64,6 +63,22 @@ export function isRecaptchaError(err) {
 }
 
 /**
+ * Mints a reCAPTCHA token with diagnostics. When a cached base `recaptcha.js`
+ * lacks `mintRecaptchaTokenDetailed`, falls back to its `mintRecaptchaToken`,
+ * which takes only the action and reports no diagnostics.
+ *
+ * @param {string} action - One of RECAPTCHA_ACTIONS
+ * @param {Object} [options] - Passed to `mintRecaptchaTokenDetailed`
+ * @returns {Promise<{ token: string, diagnostics?: Object }>}
+ */
+async function mintRecaptcha(action, options) {
+  if (typeof recaptchaApi.mintRecaptchaTokenDetailed === 'function') {
+    return recaptchaApi.mintRecaptchaTokenDetailed(action, options);
+  }
+  return { token: await recaptchaApi.mintRecaptchaToken(action) };
+}
+
+/**
  * Makes an authenticated POST request to the Commerce API.
  * Attaches a Bearer token from localStorage if one is present, so orders
  * created while a user is logged in are associated with their account.
@@ -90,8 +105,8 @@ async function post(path, body, recaptchaAction) {
   const useRecaptcha = Boolean(recaptchaAction) && !token;
   let recaptcha;
   if (useRecaptcha) {
-    const minted = await mintRecaptchaTokenDetailed(recaptchaAction);
-    if (minted.token) headers[RECAPTCHA_HEADER] = minted.token;
+    const minted = await mintRecaptcha(recaptchaAction);
+    if (minted.token) headers[recaptchaApi.RECAPTCHA_HEADER] = minted.token;
     recaptcha = minted.diagnostics;
   }
 
@@ -132,14 +147,14 @@ async function post(path, body, recaptchaAction) {
   const rejectedReason = data?.details?.reason;
   if (useRecaptcha && resp.status === 403 && data?.code === RECAPTCHA_FAILED_CODE
     && RETRYABLE_RECAPTCHA_REASONS.has(rejectedReason)) {
-    const retry = await mintRecaptchaTokenDetailed(recaptchaAction, {
-      timeoutMs: RECAPTCHA_RETRY_MINT_TIMEOUT_MS,
+    const retry = await mintRecaptcha(recaptchaAction, {
+      timeoutMs: recaptchaApi.RECAPTCHA_RETRY_MINT_TIMEOUT_MS,
     });
     recaptcha = { ...recaptcha, rejectedReason, retry: retry.diagnostics };
     // Without a fresh token the retry would fail the same way, so only resend
     // when one was minted.
     if (retry.token) {
-      headers[RECAPTCHA_HEADER] = retry.token;
+      headers[recaptchaApi.RECAPTCHA_HEADER] = retry.token;
       ({ resp, data } = await send());
     }
   }
@@ -235,7 +250,7 @@ export async function estimateExpressCheckout(country, state, zip, items, contex
 
 async function sendPreview(orderBody) {
   try {
-    return await post('/orders/preview', orderBody, RECAPTCHA_ACTIONS.ORDERS_PREVIEW);
+    return await post('/orders/preview', orderBody, recaptchaApi.RECAPTCHA_ACTIONS.ORDERS_PREVIEW);
   } catch (err) {
     // Sync cart prices with the price returned in the error, if any.
     if (applyPriceCorrection(err)) err.cartRepriced = true;
@@ -365,7 +380,7 @@ export async function createOrder(orderBody) {
       custom: { ...orderBody?.custom, affiliateCode: normalizeCouponCode(affiliateCode) },
     }
     : orderBody;
-  return post('/orders', body, RECAPTCHA_ACTIONS.ORDERS_CREATE);
+  return post('/orders', body, recaptchaApi.RECAPTCHA_ACTIONS.ORDERS_CREATE);
 }
 
 /**
