@@ -44,9 +44,10 @@ function attachSocialClickTracking(element, eventName) {
 
     whenSatelliteReady(async () => {
       if (eventName === 'socialMediaFollow') {
-        window.digitalData ??= {};
-        window.digitalData.social ??= {};
-        window.digitalData.social.socialInfo ??= {};
+        window.digitalData = window.digitalData || {};
+        window.digitalData.social = window.digitalData.social || {};
+        window.digitalData.social.socialInfo = 
+          window.digitalData.social.socialInfo || {};
 
         window.digitalData.social.socialInfo.socialMediaPlatform =
           platform;
