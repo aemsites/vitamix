@@ -1,4 +1,5 @@
 import { isValidPostalCode } from '../../scripts/address-validation.js';
+import { isValidOrderEmail } from '../../scripts/commerce/order-details.js';
 
 const MESSAGES = {
   en: {
@@ -38,8 +39,6 @@ const MESSAGES = {
 // So the exclusion is narrow and specific: accented/diacritic letters, not
 // non-ASCII as a class.
 const NAME_RE = /^[A-Za-z][A-Za-z '’-]*$/;
-// Basic email
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
  * Strict NANP phone check (shared with the account forms): strip non-digits,
@@ -115,7 +114,7 @@ export function validateField(input) {
       return isValidPhone(trimmed) ? null : msgs.phone;
 
     case 'email':
-      return EMAIL_RE.test(trimmed) ? null : msgs.email;
+      return isValidOrderEmail(trimmed) ? null : msgs.email;
 
     default:
       // Street and city are free-text fields in Magento, with no character allowlist.
