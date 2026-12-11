@@ -43,7 +43,7 @@ function attachSocialClickTracking(element, eventName) {
     ).trim().toLowerCase();
 
     whenSatelliteReady(async () => {
-      if (eventName === 'socialMediaFollow') {                
+      if (eventName === 'socialMediaFollow') {             
         window.digitalData = window.digitalData || {};
         window.digitalData.social = window.digitalData.social || {};
         window.digitalData.social.socialInfo = window.digitalData.social.socialInfo || {};
