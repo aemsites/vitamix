@@ -224,7 +224,8 @@ export function buildCjOrder(context) {
     items,
   };
 
-  const coupon = context?.couponCode || order?.couponCode || '';
+  const coupon = order?.custom?.affiliateCode
+    || order?.couponCodes?.[0] || order?.couponCode || context?.couponCode || '';
   if (coupon) cjOrder.coupon = String(coupon);
 
   // Sent only when present: CJ expects the key to be absent rather than empty.

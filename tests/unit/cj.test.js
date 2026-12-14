@@ -92,6 +92,35 @@ test('buildCjOrder prefers the friendly order number and sets the confirmation p
   assert.equal(cjOrder.enterpriseId, '1541135');
 });
 
+test('buildCjOrder prefers recorded order affiliate attribution over manual discount codes', () => {
+  const context = {
+    ...ORDER_CONTEXT,
+    couponCode: 'MANUAL-FIRST',
+    order: {
+      ...ORDER_CONTEXT.order,
+      custom: { affiliateCode: '06-RECORDED' },
+      couponCodes: ['MANUAL-FIRST', 'MANUAL-SECOND'],
+      couponCode: 'MANUAL-FIRST',
+    },
+  };
+  assert.equal(buildCjOrder(context).coupon, '06-RECORDED');
+});
+
+test('buildCjOrder falls back to order coupons before the legacy context', () => {
+  const context = {
+    ...ORDER_CONTEXT,
+    order: { ...ORDER_CONTEXT.order, couponCodes: ['FIRST', 'SECOND'] },
+  };
+  assert.equal(buildCjOrder(context).coupon, 'FIRST');
+  context.order.couponCodes = [];
+  context.order.couponCode = 'SCALAR';
+  assert.equal(buildCjOrder(context).coupon, 'SCALAR');
+  delete context.order.couponCode;
+  assert.equal(buildCjOrder(context).coupon, ORDER_CONTEXT.couponCode);
+  delete context.couponCode;
+  assert.equal('coupon' in buildCjOrder(context), false);
+});
+
 test('buildCjOrder emits line items with per-line discounts only when non-zero', () => {
   assert.deepEqual(buildCjOrder(ORDER_CONTEXT).items, [
     { itemId: 'A2500', quantity: 1, unitPrice: 449.95 },
