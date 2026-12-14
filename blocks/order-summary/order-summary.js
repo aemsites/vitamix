@@ -354,6 +354,7 @@ export default async function decorate(block) {
 
   let priceEstimateRequest = 0;
   let hasOrderPreview = false;
+  let pricedCouponFields = JSON.stringify(getCouponRequestFields());
   let estimatedSubtotal = cart.subtotal;
   let estimatedPromotionTotal = 0;
   let estimatedDiscountTotal = 0;
@@ -575,6 +576,14 @@ export default async function decorate(block) {
   document.addEventListener('cart:change', refreshSummary);
   document.addEventListener('cart:limit', refreshSummary);
   document.addEventListener('checkout:coupon-apply', () => {
+    const couponFields = JSON.stringify(getCouponRequestFields());
+    if (couponFields !== pricedCouponFields) {
+      pricedCouponFields = couponFields;
+      hasOrderPreview = false;
+      latestCouponStatus = [];
+      renderCouponStatus(statusEl, [], s);
+      updateTotals({ resetShipping: true });
+    }
     syncIDMeVisibility();
     renderPills();
     updatePriceEstimate();
@@ -626,7 +635,6 @@ export default async function decorate(block) {
     subtotalEl.textContent = formatPrice(subtotal + promotionTotal, currency);
 
     renderDiscountRows(discounts, currency);
-    handleCouponStatus(preview.couponStatus);
 
     shippingEl.textContent = shippingRate === 0
       ? s.free
@@ -634,6 +642,7 @@ export default async function decorate(block) {
     taxesEl.textContent = formatPrice(taxAmount, currency);
     grandTotalEl.textContent = formatPriceAmount(total, currency);
     headerTotalEl.textContent = formatPrice(total, currency);
+    handleCouponStatus(preview.couponStatus);
   });
 
   syncVisibility();

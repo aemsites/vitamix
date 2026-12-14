@@ -465,6 +465,61 @@ const coupon = (amount = 30) => ({
   });
 });
 
+['remove', 'replace', 'reject'].forEach((change) => {
+  test(`order-summary: ${change} resets obsolete preview totals before a replacement`, async () => {
+    seedCart();
+    response = { subtotal: 160, discounts: [promotion(), coupon()] };
+    const block = element();
+    await decorateOrder(block);
+    await setImmediate();
+    const oldPreview = {
+      subtotal: '160.00',
+      total: '147.23',
+      taxAmount: '7.23',
+      shippingMethod: { rate: '10.00' },
+      discounts: [promotion(), coupon()],
+    };
+    events.emit('checkout:preview', { preview: oldPreview });
+    assert.equal(block.querySelector('.order-summary-grand-total').textContent, '147.23');
+    let finish;
+    globalThis.__setFetchMock(() => new Promise((resolve) => { finish = resolve; }));
+    document.dispatchEvent = (e) => events.emit(e.type, e.detail);
+    if (change === 'reject') {
+      events.emit('checkout:preview', {
+        preview: {
+          ...oldPreview,
+          couponStatus: [{ code: 'SAVE', status: 'rejected_invalid' }],
+        },
+      });
+    } else {
+      removeCoupon('SAVE');
+      if (change === 'replace') setManualCoupon('NEW');
+      events.emit('checkout:coupon-apply');
+    }
+    const assertReset = () => {
+      assert.equal(block.querySelector('.order-summary-subtotal').textContent, '$200.00');
+      assert.equal(block.querySelector('.order-summary-grand-total').textContent, '200.00');
+      assert.equal(block.querySelector('.order-summary-header-total').textContent, '$200.00');
+      assert.equal(block.querySelector('.order-summary-shipping').textContent, '--');
+      assert.equal(block.querySelector('.order-summary-taxes').textContent, '--');
+      const discounts = block.querySelector('.order-summary-discounts');
+      assert.doesNotMatch(discounts.textContent, /SAVE|Test promotion|30\.00|40\.00/);
+      if (change === 'replace') assert.match(discounts.textContent, /NEW.*--/);
+      else assert.equal(discounts.hidden, true);
+    };
+    assertReset();
+    if (change === 'replace') {
+      await setImmediate();
+      finish({ ok: false, status: 503, json: async () => ({}) });
+      await setImmediate();
+      assertReset();
+    }
+    events.emit('checkout:preview-loading');
+    events.emit('checkout:preview', { preview: null });
+    assertReset();
+  });
+});
+
 test('order-summary: promotion rows stay additive through shipping selection and preview', async () => {
   seedCart();
   response = { subtotal: 160, orderDiscountTotal: 70, discounts: [promotion(), coupon()] };
