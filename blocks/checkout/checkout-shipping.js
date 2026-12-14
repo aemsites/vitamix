@@ -123,6 +123,8 @@ function dispatchShippingSelected(shippingContainer, shippingMethod) {
  * @param {Object} config
  */
 export async function updatePreview(form, cart, state, config) {
+  const generation = (state.previewGeneration || 0) + 1;
+  state.previewGeneration = generation;
   if (!state.selectedShippingMethodId) return;
 
   const data = new FormData(form);
@@ -155,7 +157,10 @@ export async function updatePreview(form, cart, state, config) {
     ...(checkoutContext || {}),
   };
 
-  Object.assign(orderBody, getCouponRequestFields());
+  const couponFields = getCouponRequestFields();
+  Object.assign(orderBody, couponFields);
+  const isCurrentPreview = () => generation === state.previewGeneration
+    && JSON.stringify(couponFields) === JSON.stringify(getCouponRequestFields());
 
   if (email && firstName && lastName) {
     orderBody.customer = {
@@ -173,10 +178,12 @@ export async function updatePreview(form, cart, state, config) {
       previewOrder,
       () => ({ ...orderBody, items: cart.getItemsForAPI() }),
     );
+    if (!isCurrentPreview()) return;
     state.currentEstimateToken = preview.estimateToken;
     state.currentPreview = preview;
     document.dispatchEvent(new CustomEvent('checkout:preview', { detail: { preview } }));
   } catch (err) {
+    if (!isCurrentPreview()) return;
     // Only a single-string coupon fails the request with a 422; array input
     // reports rejected codes via couponStatus. The error is reported only when
     // the coupon was dropped.
@@ -191,6 +198,7 @@ export async function updatePreview(form, cart, state, config) {
  * @param {Object} state
  */
 export function clearPreviewState(state) {
+  state.previewGeneration = (state.previewGeneration || 0) + 1;
   state.currentEstimateToken = null;
   state.currentPreview = null;
 }

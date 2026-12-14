@@ -9,6 +9,7 @@ test('coupon changes clear the signed preview before refreshing shipping', () =>
   const listener = source.match(/document\.addEventListener\('checkout:coupon-apply', \(\) => \{[\s\S]*?\n {2}\}\);/);
   assert.ok(listener, 'coupon refresh listener exists');
   const state = {
+    previewGeneration: 7,
     currentEstimateToken: 'old-token',
     currentEstimatePayload: { couponCode: ['FIRST', 'SECOND'] },
     currentPreview: { estimateToken: 'old-token' },
@@ -19,6 +20,7 @@ test('coupon changes clear the signed preview before refreshing shipping', () =>
     document: { addEventListener: (type, handler) => { onCouponApply = handler; } },
     state,
     refreshShipping: () => {
+      assert.equal(state.previewGeneration, 8, 'pending previews are invalidated before shipping refresh');
       assert.equal(state.currentEstimateToken, null);
       assert.equal(state.currentEstimatePayload, null);
       assert.equal(state.currentPreview, null);
@@ -27,4 +29,5 @@ test('coupon changes clear the signed preview before refreshing shipping', () =>
   });
   onCouponApply();
   assert.equal(refreshed, true);
+  assert.equal(state.previewGeneration, 8);
 });
