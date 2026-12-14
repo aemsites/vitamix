@@ -524,6 +524,9 @@ export default async function decorate(block) {
   // list reflects any free-shipping discount. updatePreview is called inside
   // refreshShipping after the rates are rendered.
   document.addEventListener('checkout:coupon-apply', () => {
+    state.currentEstimateToken = null;
+    state.currentEstimatePayload = null;
+    state.currentPreview = null;
     refreshShipping();
   });
 

@@ -2,20 +2,22 @@
  * Shared DOM helpers for the multi-coupon entry UI, used by the cart-summary and
  * order-summary blocks: coupon pills and per-code rejection messages.
  */
-import { getStatusMessage, isAffiliateCode, isAffiliateIneligible } from './coupon-state.js';
+import {
+  AUTO_COUPON_SOURCE, getStatusMessage, isAffiliateCode, isAffiliateIneligible,
+} from './coupon-state.js';
 
 /**
  * Renders coupon pills; only manually entered coupons have remove buttons.
  * @param {HTMLElement} container
- * @param {Array<{code: string}>} autoCoupons
+ * @param {Array<{code: string}>} coupons
  * @param {(code: string) => void} onRemove
  * @param {{removeCoupon?: string}} [strings]
  */
-export function renderCouponPills(container, autoCoupons, onRemove, strings = {}) {
+export function renderCouponPills(container, coupons, onRemove, strings = {}) {
   if (!container) return;
   container.innerHTML = '';
-  container.hidden = autoCoupons.length === 0;
-  autoCoupons.forEach(({ code, source, applied }) => {
+  container.hidden = coupons.length === 0;
+  coupons.forEach(({ code, source, applied }) => {
     const affiliate = isAffiliateCode(code);
     const ineligible = affiliate && isAffiliateIneligible();
     const notApplied = ineligible || applied === false;
@@ -27,7 +29,7 @@ export function renderCouponPills(container, autoCoupons, onRemove, strings = {}
     label.textContent = code;
     pill.append(label);
 
-    if (!affiliate && source !== 'auto') {
+    if (!affiliate && source !== AUTO_COUPON_SOURCE) {
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'coupon-pill-remove';

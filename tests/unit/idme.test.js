@@ -82,13 +82,18 @@ describe('ID.me checkout integration', () => {
     globalThis.__resetTestState();
   });
 
-  it('keeps verification available with manual coupons only', async () => {
-    const { setManualCoupon } = await import('../../scripts/commerce/coupon-state.js');
+  it('hides verification with two manual coupons and restores it when a slot opens', async () => {
+    const { setManualCoupon, removeCoupon } = await import('../../scripts/commerce/coupon-state.js');
     const { syncIDMeVisibility } = await importIDMe();
     const verify = { hidden: true };
     document.querySelectorAll = () => [verify];
     setManualCoupon('FIRST');
+    syncIDMeVisibility();
+    assert.equal(verify.hidden, false);
     setManualCoupon('SECOND');
+    syncIDMeVisibility();
+    assert.equal(verify.hidden, true);
+    removeCoupon('FIRST');
     syncIDMeVisibility();
     assert.equal(verify.hidden, false);
   });

@@ -64,6 +64,7 @@ beforeEach(() => {
   document.querySelectorAll = () => [];
   document.getElementById = () => ({});
   events = eventTarget;
+  document.dispatchEvent = () => true;
   requests = [];
   globalThis.__setFetchMock(async (url, init) => {
     assert.ok(url.endsWith('/estimate/price'), `Unexpected request: ${url}`);
@@ -167,6 +168,130 @@ const coupon = (amount = 30) => ({
     block.querySelector('.discount-apply').emit('click');
     await setImmediate();
     assert.deepEqual(getCouponRequestFields().couponCode, ['SAVE', 'SECOND']);
+  });
+
+  ['422', 'status'].forEach((kind) => {
+    test(`${prefix}: invalid validation ${kind} preserves both manuals and shows message`, async () => {
+      seedCart();
+      setManualCoupon('SECOND');
+      response = { subtotal: 200, discounts: [] };
+      const { block } = await mount();
+      globalThis.__setFetchMock(async () => (kind === '422' ? {
+        ok: false,
+        status: 422,
+        headers: new Headers({ 'x-error': 'coupon_not_found' }),
+        json: async () => ({ code: 'ADOBE_COMMERCE_COUPON_NOT_FOUND' }),
+      } : {
+        ok: true,
+        json: async () => ({
+          couponStatus: [{ code: 'BAD', status: 'rejected_invalid' }],
+        }),
+      }));
+      block.querySelector('.discount-input').value = 'BAD';
+      block.querySelector('.discount-apply').emit('click');
+      await setImmediate();
+      assert.deepEqual(getCouponRequestFields().couponCode, ['SAVE', 'SECOND']);
+      const error = block.querySelector(`.${prefix}-coupon-error`);
+      assert.equal(error.hidden, false);
+      assert.equal(error.textContent, 'This coupon code is not valid.');
+    });
+  });
+
+  ['cart:change', 'checkout:coupon-apply', 'remove-other', 'input'].forEach((event) => {
+    test(`${prefix}: pending validation handles ${event}`, async () => {
+      seedCart();
+      response = { subtotal: 200, discounts: [] };
+      const { block } = await mount();
+      let finish;
+      globalThis.__setFetchMock(async (url, init) => {
+        if (JSON.parse(init.body).couponCode === 'NEW') {
+          return new Promise((resolve) => { finish = resolve; });
+        }
+        return { ok: true, json: async () => response };
+      });
+      const input = block.querySelector('.discount-input');
+      input.value = 'NEW';
+      block.querySelector('.discount-apply').emit('click');
+      await setImmediate();
+      if (event === 'remove-other') {
+        removeCoupon('SAVE');
+        events.emit('checkout:coupon-apply');
+      } else if (event === 'input') {
+        input.value = 'EDITED';
+        input.emit('input');
+      } else events.emit(event, { source: 'gwp-preview' });
+      finish({ ok: true, json: async () => response });
+      await setImmediate();
+      assert.equal(getCoupons().some((c) => c.code === 'NEW'), event !== 'input');
+    });
+  });
+
+  test(`${prefix}: latest rejection status styles manual pills`, async () => {
+    seedCart();
+    response = {
+      subtotal: 200,
+      discounts: [],
+      couponStatus: [{ code: 'SAVE', status: 'rejected_not_combinable' }],
+    };
+    const { block } = await mount();
+    assert.match(block.querySelector('.coupon-pills').children[0].className, /ineligible/);
+    response = { subtotal: 200, discounts: [], couponStatus: [{ code: 'SAVE', status: 'applied' }] };
+    events.emit('checkout:coupon-apply');
+    await setImmediate();
+    assert.equal(block.querySelector('.coupon-pills').children[0].className, 'coupon-pill');
+  });
+
+  test(`${prefix}: rejected invalid removal requests a fresh estimate after mutation`, async () => {
+    seedCart();
+    setManualCoupon('SECOND');
+    setAffiliateCode('PARTNER');
+    response = { subtotal: 200, discounts: [] };
+    const { block } = await mount();
+    let changes = 0;
+    document.dispatchEvent = (e) => {
+      if (e.type === 'checkout:coupon-apply') {
+        changes += 1;
+        assert.deepEqual(getCouponRequestFields().couponCode, ['SAVE', 'PARTNER']);
+        assert.equal(block.querySelector('.coupon-pills').children.length, 2);
+      }
+      events.emit(e.type, e.detail);
+    };
+    response = {
+      subtotal: 200,
+      discounts: [],
+      couponStatus: [{ code: 'SECOND', status: 'rejected_invalid' }],
+    };
+    if (prefix === 'order-summary') events.emit('checkout:preview', { preview: response });
+    else events.emit('checkout:coupon-apply');
+    await setImmediate();
+    assert.equal(changes, 1);
+    assert.deepEqual(getCouponRequestFields().couponCode, ['SAVE', 'PARTNER']);
+  });
+
+  test(`${prefix}: removal then re-addition cannot revive an older validation`, async () => {
+    seedCart();
+    setManualCoupon('SECOND');
+    response = { subtotal: 200, discounts: [] };
+    const { block } = await mount();
+    let finish;
+    globalThis.__setFetchMock(async (url, init) => {
+      if (JSON.parse(init.body).couponCode === 'SAVE') {
+        return new Promise((resolve) => { finish = resolve; });
+      }
+      return { ok: true, json: async () => response };
+    });
+    const input = block.querySelector('.discount-input');
+    input.value = 'SAVE';
+    block.querySelector('.discount-apply').emit('click');
+    await setImmediate();
+    removeCoupon('SAVE');
+    events.emit('checkout:coupon-apply');
+    setManualCoupon('SAVE');
+    events.emit('checkout:coupon-apply');
+    finish({ ok: true, json: async () => response });
+    await setImmediate();
+    assert.equal(input.value, 'SAVE');
+    assert.deepEqual(getCouponRequestFields().couponCode, ['SECOND', 'SAVE']);
   });
 
   test(`${prefix}: duplicate submits and removal during validation cannot resurrect a code`, async () => {

@@ -51,10 +51,10 @@ test('getCoupons falls back to the legacy scalar keys when the array key is abse
   assert.deepEqual(getCoupons(), [{ code: 'IDME20', source: 'auto' }]);
 });
 
-test('setCoupons syncs the legacy scalars to the first entry', () => {
+test('setCoupons syncs the legacy scalars to the first submitted candidate', () => {
   setCoupons([{ code: 'IDME20', source: 'auto' }, { code: 'SAVE10', source: 'manual' }]);
-  assert.equal(sessionStorage.getItem('checkout_coupon_code'), 'IDME20');
-  assert.equal(sessionStorage.getItem('checkout_coupon_source'), 'auto');
+  assert.equal(sessionStorage.getItem('checkout_coupon_code'), 'SAVE10');
+  assert.equal(sessionStorage.getItem('checkout_coupon_source'), null);
 });
 
 test('a manual first entry clears the legacy source key', () => {
@@ -201,8 +201,8 @@ test('getCoupons adds the affiliate code as an auto coupon', () => {
   setCoupons([{ code: 'SAVE10', source: 'manual' }]);
   setAffiliateCode('06-AFF');
   assert.deepEqual(getCoupons(), [
-    { code: 'SAVE10', source: 'manual' },
     { code: '06-AFF', source: 'auto' },
+    { code: 'SAVE10', source: 'manual' },
   ]);
   assert.deepEqual(getAutoCoupons(), [
     { code: '06-AFF', source: 'auto', applied: true },
@@ -224,7 +224,7 @@ test('getCoupons keeps the affiliate code when the list is full', () => {
   setAffiliateCode('06-AFF');
   const coupons = getCoupons();
   assert.equal(coupons.length, 3);
-  assert.deepEqual(coupons.at(-1), { code: '06-AFF', source: 'auto' });
+  assert.deepEqual(coupons[0], { code: '06-AFF', source: 'auto' });
 });
 
 test('getCouponRequestFields sends a lone affiliate coupon as an array', () => {
@@ -312,8 +312,44 @@ test('third manual evicts oldest manual while affiliate stays visible and attrib
   assert.equal(getAutoCoupons().find((c) => c.code === 'PARTNER').applied, false);
   removeCoupon('SECOND');
   assert.deepEqual(getCouponRequestFields(), {
-    couponCode: ['THIRD', 'PARTNER'], couponSource: ['manual', 'auto'],
+    couponCode: ['THIRD', 'VERIFIED'], couponSource: ['manual', 'auto'],
   });
+});
+
+test('auto history is bounded, newest wins spare slots, and attribution survives eviction', () => {
+  setAffiliateCode('PARTNER');
+  addCoupon('PARTNER', 'auto');
+  ['OLD', 'RECENT', 'LATEST'].forEach((code) => addCoupon(code, 'auto'));
+  setManualCoupon('MANUAL');
+  assert.deepEqual(JSON.parse(sessionStorage.getItem('checkout_coupons')), [
+    { code: 'RECENT', source: 'auto' },
+    { code: 'LATEST', source: 'auto' },
+    { code: 'MANUAL', source: 'manual' },
+  ]);
+  assert.equal(getAffiliateCode(), 'PARTNER');
+  assert.deepEqual(getCouponRequestFields(), {
+    couponCode: ['MANUAL', 'LATEST'], couponSource: ['manual', 'auto'],
+  });
+  assert.equal(getAutoCoupons().every((c) => c.source === 'auto'), true);
+  assert.equal(getAutoCoupons().find((c) => c.code === 'PARTNER').applied, false);
+  addCoupon('recent', 'auto');
+  assert.deepEqual(getCouponRequestFields().couponCode, ['MANUAL', 'recent']);
+});
+
+test('legacy mirrors follow manual priority and newest autos as slots become free', () => {
+  setAffiliateCode('PARTNER');
+  addCoupon('PARTNER', 'auto');
+  setManualCoupon('FIRST');
+  setManualCoupon('SECOND');
+  assert.equal(sessionStorage.getItem('checkout_coupon_code'), 'FIRST');
+  assert.equal(sessionStorage.getItem('checkout_coupon_source'), null);
+  removeCoupon('FIRST');
+  assert.equal(sessionStorage.getItem('checkout_coupon_code'), 'SECOND');
+  removeCoupon('SECOND');
+  assert.equal(sessionStorage.getItem('checkout_coupon_code'), 'PARTNER');
+  assert.equal(sessionStorage.getItem('checkout_coupon_source'), 'auto');
+  addCoupon('NEW', 'auto');
+  assert.equal(sessionStorage.getItem('checkout_coupon_code'), 'NEW');
 });
 
 test('removing a rejected manual leaves the other manual intact', () => {

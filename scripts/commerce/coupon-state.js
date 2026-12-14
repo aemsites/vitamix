@@ -6,12 +6,12 @@
  * index-aligned with the code array. The order of the two arrays must be
  * identical between `/orders/preview` and `/orders`, or the estimate token's
  * consistency hash will not match — so this module keeps the list in a stable,
- * insertion-ordered form and every request builder derives its coupon fields
+ * stored form and every request builder derives its coupon fields
  * from it.
  *
  * Storage: the ordered list lives under `checkout_coupons` as JSON
- * `[{ code, source }]`. The legacy scalar keys (`checkout_coupon_code` = first
- * code, `checkout_coupon_source` = first source when 'auto') are kept in sync so
+ * `[{ code, source }]`. The legacy scalar keys mirror the first submitted
+ * candidate (`checkout_coupon_source` is set only for 'auto') so
  * readers that predate multi-coupon (analytics instrumentation, the affiliate
  * `COUPON` URL helper, Playwright seeds) keep working unchanged.
  */
@@ -61,7 +61,7 @@ function normalizeSource(source) {
 
 /**
  * Cleans a coupon list: drops blanks, trims codes, de-duplicates
- * case-insensitively and retains the newest manual codes plus all auto codes.
+ * case-insensitively and retains the newest two codes of each source.
  * @param {Array<{code: string, source?: string}>} list
  * @returns {Array<{code: string, source: 'auto'|'manual'}>}
  */
@@ -77,17 +77,21 @@ function normalize(list) {
     out.push({ code, source: normalizeSource(entry?.source) });
   });
   const manuals = out.filter((c) => c.source !== AUTO_COUPON_SOURCE).slice(-MAX_COUPONS);
-  return out.filter((entry) => entry.source === AUTO_COUPON_SOURCE || manuals.includes(entry));
+  const autos = out.filter((c) => c.source === AUTO_COUPON_SOURCE).slice(-MAX_COUPONS);
+  return out.filter((entry) => autos.includes(entry) || manuals.includes(entry));
 }
 
-/**
- * Mirrors the first entry into the legacy scalar keys so pre-multi-coupon
- * readers still see a coupon. The source key is only written when 'auto'
- * (matching the previous convention where a manual coupon had no source key).
- * @param {Array<{code: string, source: string}>} list
- */
+function discountCandidates(coupons) {
+  return [
+    ...coupons.filter((c) => c.source !== AUTO_COUPON_SOURCE),
+    // Newest auto codes fill spare slots; attribution survives eviction separately.
+    ...coupons.filter((c) => c.source === AUTO_COUPON_SOURCE).reverse(),
+  ].slice(0, MAX_COUPONS);
+}
+
+// Legacy readers see the first submitted candidate, not the first stored code.
 function syncLegacyScalars(list) {
-  const first = list[0];
+  const [first] = discountCandidates(list);
   if (!first) {
     sessionStorage.removeItem(LEGACY_CODE_KEY);
     sessionStorage.removeItem(LEGACY_SOURCE_KEY);
@@ -110,17 +114,6 @@ function forgetStatus(code) {
 }
 
 /**
- * Records the coupon code an affiliate link was landed with. It stays in the
- * coupon list for the session and is sent with the order whether or not it
- * applies.
- * @param {string} code
- */
-export function setAffiliateCode(code) {
-  const trimmed = (code || '').trim();
-  if (trimmed) sessionStorage.setItem(AFFILIATE_CODE_KEY, trimmed);
-}
-
-/**
  * @returns {string} The affiliate coupon code, or '' when none was recorded
  */
 export function getAffiliateCode() {
@@ -129,13 +122,6 @@ export function getAffiliateCode() {
   } catch {
     return '';
   }
-}
-
-/** Clears the affiliate coupon code. */
-export function clearAffiliateCode() {
-  forgetStatus(getAffiliateCode());
-  sessionStorage.removeItem(AFFILIATE_CODE_KEY);
-  affiliateIneligible = false;
 }
 
 /**
@@ -185,8 +171,8 @@ export function getCoupons() {
     return coupons;
   }
   return [
-    ...coupons,
     { code: affiliateCode, source: AUTO_COUPON_SOURCE },
+    ...coupons,
   ];
 }
 
@@ -197,28 +183,50 @@ export function getCoupons() {
  */
 export function setCoupons(list) {
   const normalized = normalize(list);
-  if (normalized.length) {
-    sessionStorage.setItem(COUPONS_KEY, JSON.stringify(normalized));
-  } else {
-    sessionStorage.removeItem(COUPONS_KEY);
-  }
-  syncLegacyScalars(normalized);
+  sessionStorage.setItem(COUPONS_KEY, JSON.stringify(normalized));
+  syncLegacyScalars(getCoupons());
   return normalized;
 }
 
 /**
+ * Records the coupon code an affiliate link was landed with. It stays in the
+ * session's attribution state and is sent with the order whether or not it applies.
+ * @param {string} code
+ */
+export function setAffiliateCode(code) {
+  const trimmed = (code || '').trim();
+  if (trimmed) {
+    const coupons = readStoredCoupons();
+    sessionStorage.setItem(AFFILIATE_CODE_KEY, trimmed);
+    setCoupons(coupons);
+  }
+}
+
+/** Clears the affiliate coupon code. */
+export function clearAffiliateCode() {
+  forgetStatus(getAffiliateCode());
+  sessionStorage.removeItem(AFFILIATE_CODE_KEY);
+  affiliateIneligible = false;
+  syncLegacyScalars(getCoupons());
+}
+
+function isSameCode(a, b) {
+  return normalizeCouponCode(a) === normalizeCouponCode(b);
+}
+
+/**
  * Appends a coupon (de-duplicated case-insensitively; an existing code keeps its
- * original position and source).
+ * original position and source, except auto re-entry refreshes its recency).
  * @param {string} code
  * @param {string} [source='manual']
  * @returns {Array<{code: string, source: 'auto'|'manual'}>}
  */
 export function addCoupon(code, source = MANUAL_COUPON_SOURCE) {
-  return setCoupons([...getCoupons(), { code, source }]);
-}
-
-function isSameCode(a, b) {
-  return normalizeCouponCode(a) === normalizeCouponCode(b);
+  const current = getCoupons();
+  const existing = current.find((c) => isSameCode(c.code, (code || '').trim()));
+  const kept = source === AUTO_COUPON_SOURCE && existing?.source === AUTO_COUPON_SOURCE
+    ? current.filter((c) => c !== existing) : current;
+  return setCoupons([...kept, { code, source }]);
 }
 
 /** Adds a manual code; an empty code explicitly clears all manual codes. */
@@ -232,14 +240,6 @@ export function setManualCoupon(code) {
   current.filter((c) => !result.some((entry) => isSameCode(entry.code, c.code)))
     .forEach((c) => forgetStatus(c.code));
   return result;
-}
-
-function discountCandidates() {
-  const coupons = getCoupons();
-  return [
-    ...coupons.filter((c) => c.source !== AUTO_COUPON_SOURCE),
-    ...coupons.filter((c) => c.source === AUTO_COUPON_SOURCE),
-  ].slice(0, MAX_COUPONS);
 }
 
 /**
@@ -271,7 +271,7 @@ export function getManualCoupon() {
 
 /** Returns auto coupons, including codes excluded from discount requests. */
 export function getAutoCoupons() {
-  const candidates = discountCandidates();
+  const candidates = discountCandidates(getCoupons());
   return getCoupons().filter((c) => c.source === AUTO_COUPON_SOURCE).map((c) => ({
     ...c,
     applied: candidates.some((entry) => isSameCode(entry.code, c.code))
@@ -288,7 +288,7 @@ export function getAutoCoupons() {
  * @returns {{ couponCode?: string|string[], couponSource?: string|string[] }}
  */
 export function getCouponRequestFields() {
-  const coupons = discountCandidates();
+  const coupons = discountCandidates(getCoupons());
   if (!coupons.length) return {};
   // Affiliate code is always sent as an array.
   if (coupons.length === 1 && !isAffiliateCode(coupons[0].code)) {

@@ -82,6 +82,14 @@ test('pills render as applied without a status, and again once the code applies'
   assert.equal(pills(container)[0].className, 'coupon-pill');
 });
 
+test('a rejected manual pill keeps its remove control', () => {
+  const container = el('div');
+  renderCouponPills(container, [{ code: 'SAVE', source: 'manual', applied: false }], () => {}, strings);
+  const [pill] = pills(container);
+  assert.equal(pill.className, 'coupon-pill coupon-pill-ineligible');
+  assert.equal(pill.children[1].className, 'coupon-pill-remove');
+});
+
 test('pills from an older state module (no applied flag) render as applied', () => {
   const container = el('div');
   renderCouponPills(container, [{ code: 'IDME10' }], () => {}, strings);

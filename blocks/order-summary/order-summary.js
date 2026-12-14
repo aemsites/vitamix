@@ -7,7 +7,7 @@ import { parsePreview, estimatePrice } from '../../scripts/commerce-api.js';
 import { getLocaleAndLanguage } from '../../scripts/scripts.js';
 import { initIDMe, syncIDMeVisibility } from '../../scripts/commerce/idme.js';
 import {
-  getCoupons, getAutoCoupons, setManualCoupon, removeCoupon,
+  AUTO_COUPON_SOURCE, getCoupons, getAutoCoupons, setManualCoupon, removeCoupon,
   getCouponRequestFields, getCouponErrorCode, updateAffiliateStatus,
 } from '../../scripts/commerce/coupon-state.js';
 import { renderCouponPills, renderCouponStatus, couponCodeFromDiscount } from '../../scripts/commerce/coupon-ui.js';
@@ -267,11 +267,26 @@ export default async function decorate(block) {
   let validatingCoupon = false;
   const invalidateCouponValidation = () => { couponRevision += 1; };
   discountInput.addEventListener('input', invalidateCouponValidation);
-  document.addEventListener('checkout:coupon-apply', invalidateCouponValidation);
-  document.addEventListener('cart:change', invalidateCouponValidation);
+  let pendingStoredCode;
+  const checkPendingRemoval = () => {
+    const stillStored = getCoupons().some((c) => c.code.toLowerCase() === pendingStoredCode);
+    if (pendingStoredCode && !stillStored) {
+      invalidateCouponValidation();
+      pendingStoredCode = null;
+    }
+  };
+  document.addEventListener('checkout:coupon-apply', checkPendingRemoval);
+  document.addEventListener('cart:change', checkPendingRemoval);
+  let latestCouponStatus = [];
 
   const renderPills = () => renderCouponPills(pillsEl, [
-    ...getCoupons().filter((c) => c.source !== 'auto'),
+    ...getCoupons().filter((c) => c.source !== AUTO_COUPON_SOURCE).map((c) => ({
+      ...c,
+      applied: !latestCouponStatus.some((entry) => (
+        entry.code?.toLowerCase() === c.code.toLowerCase()
+        && entry.status?.startsWith('rejected_')
+      )),
+    })),
     ...getAutoCoupons(),
   ], (code) => {
     removeCoupon(code);
@@ -320,16 +335,21 @@ export default async function decorate(block) {
 
   // Reject only the invalid manual code, preserving the other coupons.
   const handleCouponStatus = (couponStatus) => {
+    latestCouponStatus = couponStatus || [];
     updateAffiliateStatus(couponStatus);
-    renderPills();
-    syncIDMeVisibility();
-    renderCouponStatus(statusEl, couponStatus, s);
-    (couponStatus || []).filter((entry) => entry.status === 'rejected_invalid')
+    let removed = false;
+    latestCouponStatus.filter((entry) => entry.status === 'rejected_invalid')
       .forEach((entry) => {
-        if (getCoupons().some((c) => c.source !== 'auto'
-          && c.code.toLowerCase() === entry.code?.toLowerCase())) removeCoupon(entry.code);
+        if (getCoupons().some((c) => c.source !== AUTO_COUPON_SOURCE
+          && c.code.toLowerCase() === entry.code?.toLowerCase())) {
+          removeCoupon(entry.code);
+          removed = true;
+        }
       });
+    syncIDMeVisibility();
     renderPills();
+    renderCouponStatus(statusEl, couponStatus, s);
+    if (removed) document.dispatchEvent(new CustomEvent('checkout:coupon-apply'));
   };
 
   let priceEstimateRequest = 0;
@@ -435,6 +455,8 @@ export default async function decorate(block) {
     const code = discountInput.value.trim();
     if (!code) return;
     const revision = couponRevision;
+    pendingStoredCode = getCoupons().some((c) => c.code.toLowerCase() === code.toLowerCase())
+      ? code.toLowerCase() : null;
     validatingCoupon = true;
     discountApply.disabled = true;
     discountApply.classList.add('loading');
@@ -456,6 +478,7 @@ export default async function decorate(block) {
       couponErrorEl.textContent = getCouponErrorMessage(getCouponErrorCode(err));
       couponErrorEl.hidden = false;
     } finally {
+      pendingStoredCode = null;
       validatingCoupon = false;
       discountApply.disabled = false;
       discountApply.classList.remove('loading');
