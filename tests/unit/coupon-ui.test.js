@@ -44,23 +44,25 @@ test('an affiliate pill that lost is styled not applied without the not-eligible
   assert.equal(container.children.some((c) => c.tag === 'p'), false);
 });
 
-test('a rejected affiliate pill is styled not applied with the notice', () => {
+test('a rejected affiliate pill is code-only without an eligibility notice', () => {
   setAffiliateCode('06-AFF');
   updateAffiliateStatus([{ code: '06-AFF', status: 'rejected_invalid' }]);
   const container = el('div');
   renderCouponPills(container, getAutoCoupons(), () => {}, strings);
   assert.equal(pills(container)[0].className, 'coupon-pill coupon-pill-ineligible');
-  assert.equal(container.children.filter((c) => c.tag === 'p').length, 1);
+  assert.equal(container.children.filter((c) => c.tag === 'p').length, 0);
+  assert.equal(pills(container)[0].children.length, 1);
+  assert.equal(pills(container)[0].children[0].textContent, '06-AFF');
 });
 
-test('an ID.me pill that lost is styled not applied and keeps its remove button', () => {
+test('an auto pill that lost is styled not applied without a remove button', () => {
   addCoupon('IDME10', 'auto');
   updateAffiliateStatus([{ code: 'IDME10', status: 'rejected_not_combinable' }]);
   const container = el('div');
   renderCouponPills(container, getAutoCoupons(), () => {}, strings);
   const [pill] = pills(container);
   assert.equal(pill.className, 'coupon-pill coupon-pill-ineligible');
-  assert.equal(pill.children.some((c) => c.className === 'coupon-pill-remove'), true);
+  assert.equal(pill.children.some((c) => c.className === 'coupon-pill-remove'), false);
 });
 
 test('pills render as applied without a status, and again once the code applies', () => {

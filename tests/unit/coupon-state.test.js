@@ -33,11 +33,11 @@ test('setCoupons de-duplicates case-insensitively, keeping the first occurrence'
   assert.deepEqual(stored, [{ code: 'SAVE10', source: 'manual' }]);
 });
 
-test('setCoupons caps the list at 5 (order preserved)', () => {
+test('setCoupons retains the two newest manual codes', () => {
   const stored = setCoupons(
     ['A', 'B', 'C', 'D', 'E', 'F'].map((code) => ({ code, source: 'manual' })),
   );
-  assert.deepEqual(stored.map((c) => c.code), ['A', 'B', 'C', 'D', 'E']);
+  assert.deepEqual(stored.map((c) => c.code), ['E', 'F']);
 });
 
 test('setCoupons drops blank codes and trims whitespace', () => {
@@ -73,16 +73,19 @@ test('addCoupon appends in order and ignores duplicates', () => {
   ]);
 });
 
-test('setManualCoupon replaces the manual entry but preserves auto coupons', () => {
+test('setManualCoupon appends manual codes and makes auto coupons yield', () => {
   addCoupon('IDME20', 'auto');
   addCoupon('OLD', 'manual');
   setManualCoupon('NEW');
   assert.deepEqual(getCoupons(), [
     { code: 'IDME20', source: 'auto' },
+    { code: 'OLD', source: 'manual' },
     { code: 'NEW', source: 'manual' },
   ]);
-  assert.equal(getManualCoupon(), 'NEW');
-  assert.deepEqual(getAutoCoupons(), [{ code: 'IDME20', source: 'auto', applied: true }]);
+  assert.equal(getManualCoupon(), 'OLD');
+  assert.deepEqual(getAutoCoupons(), [
+    { code: 'IDME20', source: 'auto', applied: false },
+  ]);
 });
 
 test('setManualCoupon with an empty code clears only the manual entry', () => {
@@ -125,8 +128,8 @@ test('getCouponRequestFields: multiple coupons → index-aligned arrays', () => 
   addCoupon('IDME20', 'auto');
   addCoupon('SAVE10', 'manual');
   assert.deepEqual(getCouponRequestFields(), {
-    couponCode: ['IDME20', 'SAVE10'],
-    couponSource: ['auto', 'manual'],
+    couponCode: ['SAVE10', 'IDME20'],
+    couponSource: ['manual', 'auto'],
   });
 });
 
@@ -201,7 +204,9 @@ test('getCoupons adds the affiliate code as an auto coupon', () => {
     { code: 'SAVE10', source: 'manual' },
     { code: '06-AFF', source: 'auto' },
   ]);
-  assert.deepEqual(getAutoCoupons(), [{ code: '06-AFF', source: 'auto', applied: true }]);
+  assert.deepEqual(getAutoCoupons(), [
+    { code: '06-AFF', source: 'auto', applied: true },
+  ]);
   assert.equal(getManualCoupon(), 'SAVE10');
 });
 
@@ -218,7 +223,7 @@ test('getCoupons keeps the affiliate code when the list is full', () => {
   setCoupons(['A1', 'A2', 'A3', 'A4', 'A5'].map((code) => ({ code, source: 'manual' })));
   setAffiliateCode('06-AFF');
   const coupons = getCoupons();
-  assert.equal(coupons.length, 5);
+  assert.equal(coupons.length, 3);
   assert.deepEqual(coupons.at(-1), { code: '06-AFF', source: 'auto' });
 });
 
@@ -291,4 +296,29 @@ test('replacing the manual coupon forgets the dropped code status', () => {
   setManualCoupon('');
   addCoupon('SAVE10', 'auto');
   assert.equal(getAutoCoupons()[0].applied, true);
+});
+
+test('third manual evicts oldest manual while affiliate stays visible and attributed', () => {
+  setAffiliateCode('PARTNER');
+  addCoupon('VERIFIED', 'auto');
+  setManualCoupon('FIRST');
+  setManualCoupon('SECOND');
+  setManualCoupon('THIRD');
+  assert.deepEqual(getCouponRequestFields(), {
+    couponCode: ['SECOND', 'THIRD'], couponSource: ['manual', 'manual'],
+  });
+  assert.equal(getCoupons().some((c) => c.code === 'FIRST'), false);
+  assert.equal(getAffiliateCode(), 'PARTNER');
+  assert.equal(getAutoCoupons().find((c) => c.code === 'PARTNER').applied, false);
+  removeCoupon('SECOND');
+  assert.deepEqual(getCouponRequestFields(), {
+    couponCode: ['THIRD', 'PARTNER'], couponSource: ['manual', 'auto'],
+  });
+});
+
+test('removing a rejected manual leaves the other manual intact', () => {
+  setManualCoupon('FIRST');
+  setManualCoupon('SECOND');
+  removeCoupon('first');
+  assert.deepEqual(getCouponRequestFields(), { couponCode: 'SECOND' });
 });

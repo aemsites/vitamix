@@ -7,22 +7,20 @@ import { parsePreview, estimatePrice } from '../../scripts/commerce-api.js';
 import { getLocaleAndLanguage } from '../../scripts/scripts.js';
 import { initIDMe, syncIDMeVisibility } from '../../scripts/commerce/idme.js';
 import {
-  getCoupons, getManualCoupon, getAutoCoupons, setManualCoupon, removeCoupon,
-  getCouponRequestFields, clearCoupons, getCouponErrorCode, updateAffiliateStatus,
+  getCoupons, getAutoCoupons, setManualCoupon, removeCoupon,
+  getCouponRequestFields, getCouponErrorCode, updateAffiliateStatus,
 } from '../../scripts/commerce/coupon-state.js';
 import { renderCouponPills, renderCouponStatus, couponCodeFromDiscount } from '../../scripts/commerce/coupon-ui.js';
 
 const LOCAL_STRINGS = {
   'en-us': {
     removeCoupon: 'Remove coupon',
-    affiliateNotEligible: 'Product not eligible for affiliate discount.',
     couponRejectedInvalid: 'isn\'t a valid coupon code.',
     couponRejectedNotCombinable: 'can\'t be combined with your other offers.',
     couponRejectedPromotion: 'can\'t be combined with the sale prices in your cart.',
   },
   'fr-ca': {
     removeCoupon: 'Retirer le coupon',
-    affiliateNotEligible: 'Produit non admissible au rabais d\'affiliation.',
     couponRejectedInvalid: 'n\'est pas un code promo valide.',
     couponRejectedNotCombinable: 'ne peut pas être combiné avec vos autres offres.',
     couponRejectedPromotion: 'ne peut pas être combiné avec les prix soldés de votre panier.',
@@ -265,99 +263,73 @@ export default async function decorate(block) {
   const statusEl = block.querySelector('.coupon-status');
   currencyEl.textContent = getCurrencyCode();
 
-  // Clears the manual coupon (keeps auto coupons) and re-syncs every block.
-  const removeManualCoupon = () => {
-    setManualCoupon('');
-    discountInput.value = '';
-    couponErrorEl.hidden = true;
-    document.dispatchEvent(new CustomEvent('checkout:coupon-apply'));
-  };
+  let couponRevision = 0;
+  let validatingCoupon = false;
+  const invalidateCouponValidation = () => { couponRevision += 1; };
+  discountInput.addEventListener('input', invalidateCouponValidation);
+  document.addEventListener('checkout:coupon-apply', invalidateCouponValidation);
+  document.addEventListener('cart:change', invalidateCouponValidation);
 
-  // Pills for auto/verified coupons; the input only holds the manual one.
-  const renderPills = () => renderCouponPills(pillsEl, getAutoCoupons(), (code) => {
+  const renderPills = () => renderCouponPills(pillsEl, [
+    ...getCoupons().filter((c) => c.source !== 'auto'),
+    ...getAutoCoupons(),
+  ], (code) => {
     removeCoupon(code);
     document.dispatchEvent(new CustomEvent('checkout:coupon-apply'));
   }, s);
 
-  // A remove button appears only on the manual coupon's row; auto coupons are
-  // removed via their pill.
-  const makeRemoveBtn = () => {
-    const btn = document.createElement('button');
-    btn.className = 'discount-remove';
-    btn.setAttribute('aria-label', s.removeCoupon || 'Remove coupon');
-    btn.textContent = '×';
-    btn.addEventListener('click', removeManualCoupon);
-    return btn;
-  };
-
-  const buildDiscountRow = (labelText, amountText, removable, extraClass = '') => {
+  const buildDiscountRow = (labelText, amountText, extraClass = '') => {
     const row = document.createElement('div');
     row.className = `order-summary-row order-summary-discount-item${extraClass ? ` ${extraClass}` : ''}`;
     const amount = document.createElement('span');
     amount.className = 'order-summary-discount-amount';
     amount.textContent = amountText;
-    if (removable) {
-      const labelGroup = document.createElement('span');
-      labelGroup.className = 'discount-label-group';
-      const label = document.createElement('span');
-      label.textContent = labelText;
-      labelGroup.append(label, makeRemoveBtn());
-      row.append(labelGroup, amount);
-    } else {
-      const label = document.createElement('span');
-      label.textContent = labelText;
-      row.append(label, amount);
-    }
+    const label = document.createElement('span');
+    label.textContent = labelText;
+    row.append(label, amount);
     return row;
   };
 
   const renderDiscountRows = (discounts, currency) => {
     discountsEl.innerHTML = '';
-    const manualCode = getManualCoupon().toLowerCase();
     const rows = discounts.filter((d) => parseFloat(d.amount) > 0);
     discountsEl.hidden = rows.length === 0;
     rows.forEach((d) => {
       const code = couponCodeFromDiscount(d);
-      const removable = !!code && code.toLowerCase() === manualCode;
       discountsEl.appendChild(buildDiscountRow(
         code ? `${s.discount} (${code})` : (d.name || s.discount),
         `-${formatPrice(parseFloat(d.amount), currency)}`,
-        removable,
       ));
     });
   };
 
   // Placeholder rows (one per stored coupon) shown while an estimate is in flight.
   const showPendingDiscounts = () => {
-    const coupons = getCoupons();
+    const { couponCode } = getCouponRequestFields();
+    const coupons = [couponCode].flat().filter(Boolean);
     discountsEl.innerHTML = '';
     discountsEl.hidden = coupons.length === 0;
-    coupons.forEach(({ code, source }) => {
+    coupons.forEach((code) => {
       discountsEl.appendChild(buildDiscountRow(
         `${s.discount} (${code})`,
         '--',
-        source !== 'auto',
         'order-summary-discount-pending',
       ));
     });
   };
 
-  // Renders per-code rejection feedback and rolls back an invalid manual code so
-  // it is not persisted or left in the input.
+  // Reject only the invalid manual code, preserving the other coupons.
   const handleCouponStatus = (couponStatus) => {
     updateAffiliateStatus(couponStatus);
     renderPills();
     syncIDMeVisibility();
     renderCouponStatus(statusEl, couponStatus, s);
-    const manual = getManualCoupon();
-    if (!manual) return;
-    const entry = (couponStatus || []).find(
-      (e) => e.code?.toLowerCase() === manual.toLowerCase(),
-    );
-    if (entry?.status === 'rejected_invalid') {
-      setManualCoupon('');
-      discountInput.value = '';
-    }
+    (couponStatus || []).filter((entry) => entry.status === 'rejected_invalid')
+      .forEach((entry) => {
+        if (getCoupons().some((c) => c.source !== 'auto'
+          && c.code.toLowerCase() === entry.code?.toLowerCase())) removeCoupon(entry.code);
+      });
+    renderPills();
   };
 
   let priceEstimateRequest = 0;
@@ -410,6 +382,9 @@ export default async function decorate(block) {
   };
 
   const updatePriceEstimate = async () => {
+    priceEstimateRequest += 1;
+    const requestId = priceEstimateRequest;
+    if (hasOrderPreview) return;
     renderPills();
     const { couponCode, couponSource } = getCouponRequestFields();
     if (!couponCode || !cart.itemCount) {
@@ -420,8 +395,6 @@ export default async function decorate(block) {
       return;
     }
 
-    priceEstimateRequest += 1;
-    const requestId = priceEstimateRequest;
     showPendingDiscounts();
 
     try {
@@ -440,7 +413,7 @@ export default async function decorate(block) {
       // surface the error; other failures keep the coupon so it is retried.
       const errorCode = getCouponErrorCode(err);
       if (errorCode && typeof couponCode === 'string') {
-        clearCoupons();
+        removeCoupon(couponCode);
         discountInput.value = '';
         discountsEl.innerHTML = '';
         discountsEl.hidden = true;
@@ -453,19 +426,16 @@ export default async function decorate(block) {
     }
   };
 
-  const savedManual = getManualCoupon();
-  if (savedManual) discountInput.value = savedManual;
   renderPills();
   if (getCoupons().length) showPendingDiscounts();
 
   discountApply.addEventListener('click', async () => {
+    if (validatingCoupon) return;
     couponErrorEl.hidden = true;
     const code = discountInput.value.trim();
-    if (!code) {
-      removeManualCoupon();
-      return;
-    }
-
+    if (!code) return;
+    const revision = couponRevision;
+    validatingCoupon = true;
     discountApply.disabled = true;
     discountApply.classList.add('loading');
     try {
@@ -473,13 +443,20 @@ export default async function decorate(block) {
       // usual 422; if valid, store it and let the coupon-apply listener
       // re-estimate the full set (manual + any auto coupons).
       const country = getLocaleAndLanguage().locale;
-      await estimatePrice(country, cart.getItemsForAPI(), code);
+      const validation = await estimatePrice(country, cart.getItemsForAPI(), code);
+      if (validation.couponStatus?.some((entry) => entry.status === 'rejected_invalid')) {
+        throw Object.assign(new Error('Invalid coupon'), { errorHeader: 'coupon_not_found' });
+      }
+      if (revision !== couponRevision || discountInput.value.trim() !== code) return;
       setManualCoupon(code);
+      discountInput.value = '';
       document.dispatchEvent(new CustomEvent('checkout:coupon-apply'));
     } catch (err) {
+      if (revision !== couponRevision) return;
       couponErrorEl.textContent = getCouponErrorMessage(getCouponErrorCode(err));
       couponErrorEl.hidden = false;
     } finally {
+      validatingCoupon = false;
       discountApply.disabled = false;
       discountApply.classList.remove('loading');
     }
@@ -588,11 +565,13 @@ export default async function decorate(block) {
 
   const summaryContent = block.querySelector('.order-summary-content');
   document.addEventListener('checkout:preview-loading', () => {
+    priceEstimateRequest += 1;
     hasOrderPreview = true;
     summaryContent?.classList.add('loading');
   });
 
   document.addEventListener('checkout:preview', (e) => {
+    priceEstimateRequest += 1;
     summaryContent?.classList.remove('loading');
     const { preview, couponError } = e.detail || {};
     hasOrderPreview = Boolean(preview);
@@ -602,7 +581,7 @@ export default async function decorate(block) {
     if (couponError) {
       // checkout-shipping already cleared a lone (single-string) coupon; reflect
       // that here and surface the error.
-      discountInput.value = getManualCoupon();
+      discountInput.value = '';
       discountsEl.innerHTML = '';
       discountsEl.hidden = true;
       renderCouponStatus(statusEl, [], s);

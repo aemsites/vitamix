@@ -44,8 +44,8 @@ const COUPON_ERROR_CODES = new Set([
 
 const API_ERROR_PREFIX = 'ADOBE_COMMERCE_';
 
-/** Max coupons accepted by the API. Enforced client-side to avoid a 400. */
-export const MAX_COUPONS = 5;
+/** Maximum discount candidates submitted by the storefront. */
+export const MAX_COUPONS = 2;
 /** Source value marking a storefront auto/verified coupon (ID.me / affiliate). */
 export const AUTO_COUPON_SOURCE = 'auto';
 const MANUAL_COUPON_SOURCE = 'manual';
@@ -61,8 +61,7 @@ function normalizeSource(source) {
 
 /**
  * Cleans a coupon list: drops blanks, trims codes, de-duplicates
- * case-insensitively (first occurrence wins, order preserved) and caps at
- * MAX_COUPONS.
+ * case-insensitively and retains the newest manual codes plus all auto codes.
  * @param {Array<{code: string, source?: string}>} list
  * @returns {Array<{code: string, source: 'auto'|'manual'}>}
  */
@@ -77,7 +76,8 @@ function normalize(list) {
     seen.add(key);
     out.push({ code, source: normalizeSource(entry?.source) });
   });
-  return out.slice(0, MAX_COUPONS);
+  const manuals = out.filter((c) => c.source !== AUTO_COUPON_SOURCE).slice(-MAX_COUPONS);
+  return out.filter((entry) => entry.source === AUTO_COUPON_SOURCE || manuals.includes(entry));
 }
 
 /**
@@ -185,7 +185,7 @@ export function getCoupons() {
     return coupons;
   }
   return [
-    ...coupons.slice(0, MAX_COUPONS - 1),
+    ...coupons,
     { code: affiliateCode, source: AUTO_COUPON_SOURCE },
   ];
 }
@@ -221,21 +221,25 @@ function isSameCode(a, b) {
   return normalizeCouponCode(a) === normalizeCouponCode(b);
 }
 
-/**
- * Sets the single manually-entered coupon, replacing any prior manual entry
- * while preserving auto (ID.me / affiliate) coupons and their order. Passing an
- * empty code just clears the manual entry.
- * @param {string} code
- * @returns {Array<{code: string, source: 'auto'|'manual'}>}
- */
+/** Adds a manual code; an empty code explicitly clears all manual codes. */
 export function setManualCoupon(code) {
   const current = getCoupons();
-  const kept = current.filter((c) => c.source === AUTO_COUPON_SOURCE);
   const trimmed = (code || '').trim();
-  current.filter((c) => c.source !== AUTO_COUPON_SOURCE && !isSameCode(c.code, trimmed))
-    .forEach((c) => forgetStatus(c.code));
+  const kept = current.filter((c) => (trimmed
+    ? !isSameCode(c.code, trimmed) : c.source === AUTO_COUPON_SOURCE));
   if (trimmed) kept.push({ code: trimmed, source: MANUAL_COUPON_SOURCE });
-  return setCoupons(kept);
+  const result = setCoupons(kept);
+  current.filter((c) => !result.some((entry) => isSameCode(entry.code, c.code)))
+    .forEach((c) => forgetStatus(c.code));
+  return result;
+}
+
+function discountCandidates() {
+  const coupons = getCoupons();
+  return [
+    ...coupons.filter((c) => c.source !== AUTO_COUPON_SOURCE),
+    ...coupons.filter((c) => c.source === AUTO_COUPON_SOURCE),
+  ].slice(0, MAX_COUPONS);
 }
 
 /**
@@ -265,17 +269,14 @@ export function getManualCoupon() {
   return getCoupons().find((c) => c.source !== AUTO_COUPON_SOURCE)?.code || '';
 }
 
-/**
- * The auto/verified coupons (drive the coupon pills).
- * @returns {Array<{code: string, source: 'auto', applied: boolean}>}
- */
+/** Returns auto coupons, including codes excluded from discount requests. */
 export function getAutoCoupons() {
-  return getCoupons()
-    .filter((c) => c.source === AUTO_COUPON_SOURCE)
-    .map((c) => ({
-      ...c,
-      applied: !String(couponStatuses.get(normalizeCouponCode(c.code)) || '').startsWith('rejected'),
-    }));
+  const candidates = discountCandidates();
+  return getCoupons().filter((c) => c.source === AUTO_COUPON_SOURCE).map((c) => ({
+    ...c,
+    applied: candidates.some((entry) => isSameCode(entry.code, c.code))
+      && !String(couponStatuses.get(normalizeCouponCode(c.code)) || '').startsWith('rejected'),
+  }));
 }
 
 /**
@@ -287,7 +288,7 @@ export function getAutoCoupons() {
  * @returns {{ couponCode?: string|string[], couponSource?: string|string[] }}
  */
 export function getCouponRequestFields() {
-  const coupons = getCoupons();
+  const coupons = discountCandidates();
   if (!coupons.length) return {};
   // Affiliate code is always sent as an array.
   if (coupons.length === 1 && !isAffiliateCode(coupons[0].code)) {

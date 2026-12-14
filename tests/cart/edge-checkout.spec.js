@@ -807,9 +807,11 @@ test.describe('Edge Checkout', () => {
       const discountRow = page.locator('.cart-summary-discount-item').first();
       await expect(discountRow).toBeVisible({ timeout: 30000 });
       await expect(discountRow).toContainText('SAVE10');
-      await discountRow.hover();
-      await expect(discountRow.locator('.discount-remove')).toBeVisible();
-      console.log('✓ Coupon row includes its remove action for an applied coupon');
+      const pill = page.locator('.cart-summary .coupon-pill').filter({ hasText: 'SAVE10' });
+      await expect(pill.locator('.coupon-pill-remove')).toBeVisible();
+      await pill.locator('.coupon-pill-remove').click();
+      await expect(pill).toHaveCount(0);
+      await expect(page.locator('.cart-summary-discounts')).toBeHidden();
     });
   });
 
@@ -818,7 +820,6 @@ test.describe('Edge Checkout', () => {
   test.describe('Affiliate Coupon Display @desktop', () => {
     const cartPath = '/us/en_us/order/cart';
     const affiliateCode = '06-AFFTEST';
-    const notEligible = 'Product not eligible for affiliate discount.';
     const affiliateUrl = (path = cartPath) => buildProductUrl(path, currentBranch, {
       cart: 'edge', COUPON: affiliateCode, cjevent: 'e2e-click',
     });
@@ -845,7 +846,42 @@ test.describe('Edge Checkout', () => {
 
     test.use({ viewport: { width: 1280, height: 720 } });
 
-    test('shows a not-eligible affiliate code as a pill with a notice', async ({ page }) => {
+    test('caps manual coupons at two while keeping the affiliate visible', async ({ page }) => {
+      await seedCartSummary(page);
+      const requests = [];
+      await page.route('**/estimate/price', (route) => {
+        const { couponCode } = route.request().postDataJSON();
+        requests.push([].concat(couponCode));
+        return route.fulfill(priceResponse(couponCode, [].concat(couponCode)));
+      });
+      await page.goto(affiliateUrl());
+      const summary = page.locator('.cart-summary');
+      await expect(summary.locator('.coupon-pill')).toContainText(affiliateCode, { timeout: 30000 });
+      const input = summary.locator('.discount-input');
+      if (!(await input.isVisible())) await summary.locator('.cart-summary-promo-toggle').click();
+      const enterCode = async (code) => {
+        await input.fill(code);
+        await summary.locator('.discount-apply').click();
+        await expect(input).toHaveValue('');
+        await expect(summary.locator('.coupon-pill').filter({ hasText: code })).toBeVisible();
+      };
+      await enterCode('MANUAL-FIRST');
+      await enterCode('MANUAL-SECOND');
+      await enterCode('MANUAL-THIRD');
+      await expect(summary.locator('.coupon-pill').filter({ hasText: 'MANUAL-FIRST' })).toHaveCount(0);
+      await expect(summary.locator('.coupon-pill-remove')).toHaveCount(2);
+      const affiliate = summary.locator('.coupon-pill').filter({ hasText: affiliateCode });
+      await expect(affiliate).toBeVisible();
+      await expect(affiliate.locator('.coupon-pill-remove')).toHaveCount(0);
+      await expect.poll(() => requests.at(-1)).toEqual(['MANUAL-SECOND', 'MANUAL-THIRD']);
+      expect(requests.every((codes) => codes.length <= 2)).toBe(true);
+      await expect(summary.locator('.cart-summary-discounts')).not.toContainText(affiliateCode);
+      await summary.locator('.coupon-pill').filter({ hasText: 'MANUAL-SECOND' })
+        .locator('.coupon-pill-remove').click();
+      await expect.poll(() => requests.at(-1)).toEqual(['MANUAL-THIRD', affiliateCode]);
+    });
+
+    test('shows a not-eligible affiliate code as a pill without a notice', async ({ page }) => {
       await seedCartSummary(page);
       const requests = [];
       await page.route('**/estimate/price', (route) => {
@@ -859,7 +895,7 @@ test.describe('Edge Checkout', () => {
       await expect(pill).toBeVisible({ timeout: 30000 });
       await expect(pill).toContainText(affiliateCode);
       await expect(pill.locator('.coupon-pill-remove')).toHaveCount(0);
-      await expect(page.locator('.cart-summary .coupon-notice')).toHaveText(notEligible);
+      await expect(page.locator('.cart-summary .coupon-notice')).toHaveCount(0);
       await expect(page.locator('.cart-summary-coupon-error')).toBeHidden();
       await expect(page.locator('.cart-summary .coupon-status')).toBeHidden();
       expect(requests[0]).toEqual([affiliateCode]);
@@ -875,8 +911,8 @@ test.describe('Edge Checkout', () => {
         return route.fulfill(priceResponse(couponCode, eligible ? [affiliateCode] : []));
       });
       await page.goto(affiliateUrl());
-      await expect(page.locator('.cart-summary .coupon-notice'))
-        .toHaveText(notEligible, { timeout: 30000 });
+      await expect(page.locator('.cart-summary .coupon-pill-ineligible'))
+        .toContainText(affiliateCode, { timeout: 30000 });
 
       eligible = true;
       await page.evaluate(() => document.dispatchEvent(new CustomEvent('cart:change')));
@@ -898,8 +934,8 @@ test.describe('Edge Checkout', () => {
       });
       await page.goto(affiliateUrl());
 
-      await expect(page.locator('.cart-summary .coupon-notice'))
-        .toHaveText(notEligible, { timeout: 30000 });
+      await expect(page.locator('.cart-summary .coupon-pill-ineligible'))
+        .toContainText(affiliateCode, { timeout: 30000 });
       await expect(page.locator('.cart-summary .coupon-status')).toBeHidden();
       await page.evaluate(() => document.dispatchEvent(new CustomEvent('cart:change')));
       await expect.poll(() => requests.length).toBeGreaterThan(1);
@@ -982,8 +1018,9 @@ test.describe('Edge Checkout', () => {
       await page.goto(affiliateUrl('/us/en_us/order/checkout'));
 
       const summary = page.locator('.order-summary').first();
-      await expect(summary.locator('.coupon-notice')).toHaveText(notEligible, { timeout: 30000 });
-      await expect(summary.locator('.coupon-pill-ineligible')).toContainText(affiliateCode);
+      await expect(summary.locator('.coupon-pill-ineligible'))
+        .toContainText(affiliateCode, { timeout: 30000 });
+      await expect(summary.locator('.coupon-notice')).toHaveCount(0);
       await expect(summary.locator('.coupon-pill-ineligible .coupon-pill-remove')).toHaveCount(0);
       await expect(summary.locator('.order-summary-coupon-error')).toBeHidden();
       console.log('✓ Checkout summary shows the not-eligible affiliate code');

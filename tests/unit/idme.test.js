@@ -82,6 +82,17 @@ describe('ID.me checkout integration', () => {
     globalThis.__resetTestState();
   });
 
+  it('keeps verification available with manual coupons only', async () => {
+    const { setManualCoupon } = await import('../../scripts/commerce/coupon-state.js');
+    const { syncIDMeVisibility } = await importIDMe();
+    const verify = { hidden: true };
+    document.querySelectorAll = () => [verify];
+    setManualCoupon('FIRST');
+    setManualCoupon('SECOND');
+    syncIDMeVisibility();
+    assert.equal(verify.hidden, false);
+  });
+
   it('applies an ID.me coupon returned on the current page URL', async () => {
     setLocation('https://www.vitamix.com/us/en_us/checkout/cart?idme_coupon=IDME10&idme_error=ignored');
     const { handleIDMeReturn } = await importIDMe();
