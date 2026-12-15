@@ -11,7 +11,9 @@ import {
   createOrder, patchPayPalSession, getPayPalSession, previewOrder, initiatePayment,
 } from '../../scripts/commerce-api.js';
 import { getSimulationStatus } from '../../scripts/simulate-date.js';
-import { normalizeCouponCode, setAffiliateCode, getCouponRequestFields } from '../../scripts/commerce/coupon-state.js';
+import {
+  normalizeCouponCode, setAffiliateCode, getCouponRequestFields, setManualCoupon,
+} from '../../scripts/commerce/coupon-state.js';
 import { __setLocale, __resetScripts } from './mocks/scripts.mjs';
 
 const API_ORIGIN = 'https://api.test.com/test-org/sites/test-site';
@@ -332,6 +334,19 @@ test('createOrder: sends the affiliate code when no coupon is on the order', asy
   await createOrder({ items: [], custom: { existing: 'value' } });
   const body = JSON.parse(lastInit.body);
   assert.ok(!('couponCode' in body));
+  assert.deepEqual(body.custom, { existing: 'value', affiliateCode: '06-AFFILIATE' });
+});
+
+test('createOrder: preserves affiliate attribution alongside two manual coupons', async () => {
+  localStorage.setItem('auth_token', FUTURE_JWT);
+  setAffiliateCode('06-affiliate');
+  setManualCoupon('MANUAL-FIRST');
+  setManualCoupon('MANUAL-SECOND');
+  mockFetch(200, { order: {} });
+  await createOrder({ items: [], ...getCouponRequestFields(), custom: { existing: 'value' } });
+  const body = JSON.parse(lastInit.body);
+  assert.deepEqual(body.couponCode, ['MANUAL-FIRST', 'MANUAL-SECOND']);
+  assert.deepEqual(body.couponSource, ['manual', 'manual']);
   assert.deepEqual(body.custom, { existing: 'value', affiliateCode: '06-AFFILIATE' });
 });
 
