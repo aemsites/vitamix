@@ -1,6 +1,7 @@
 import { getMetadata } from '../aem.js';
 import {
-  addCoupon, getAutoCoupons, isAffiliateCode, isAffiliateIneligible, AUTO_COUPON_SOURCE,
+  addCoupon, getAutoCoupons, getCoupons, isAffiliateCode, isAffiliateIneligible,
+  AUTO_COUPON_SOURCE, MAX_COUPONS,
 } from './coupon-state.js';
 
 const isProd = window.location.hostname === 'www.vitamix.com';
@@ -35,7 +36,9 @@ function hasIDMeCoupon() {
 }
 
 export function syncIDMeVisibility() {
-  const hidden = hasIDMeCoupon();
+  const manualSlotsFull = getCoupons()
+    .filter((c) => c.source !== AUTO_COUPON_SOURCE).length >= MAX_COUPONS;
+  const hidden = manualSlotsFull || hasIDMeCoupon();
   document.querySelectorAll('.idme-verify').forEach((el) => {
     el.hidden = hidden;
   });

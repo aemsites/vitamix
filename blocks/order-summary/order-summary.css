@@ -313,28 +313,6 @@
   font-size: var(--commerce-font-size-total);
 }
 
-/* Coupon remove button */
-.discount-label-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.order-summary-discount-item .discount-remove {
-  background: none;
-  border: none;
-  padding: 0 2px;
-  line-height: 1;
-  font-size: 16px;
-  color: var(--commerce-color-text-muted);
-  cursor: pointer;
-  transition: color 0.15s ease;
-}
-
-.order-summary-discount-item .discount-remove:hover {
-  color: var(--commerce-color-error);
-}
-
 /* Coupon error — lives inside .order-summary-discount, wraps to its own row */
 .order-summary-coupon-error {
   flex-basis: 100%;
@@ -347,7 +325,7 @@
   font-size: var(--commerce-font-size-sm);
 }
 
-/* Auto-coupon pills (ID.me / affiliate) — wrap to their own row */
+/* Coupon pills wrap to their own row. */
 .coupon-pills {
   flex-basis: 100%;
   display: flex;
@@ -385,21 +363,10 @@
   color: var(--commerce-color-error);
 }
 
-/* Affiliate code that does not discount the cart */
+/* Coupons that do not discount the cart. */
 .coupon-pill-ineligible {
   background: var(--commerce-color-warning-bg);
   border-color: var(--commerce-color-warning-border);
-}
-
-.coupon-notice {
-  flex-basis: 100%;
-  margin: 0;
-  padding: 10px 12px;
-  background: var(--commerce-color-warning-bg);
-  border: 1px solid var(--commerce-color-warning-border);
-  border-radius: var(--commerce-radius-badge);
-  color: var(--commerce-color-warning);
-  font-size: var(--commerce-font-size-sm);
 }
 
 /* Per-code rejection feedback from couponStatus */
