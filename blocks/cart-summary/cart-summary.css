@@ -457,23 +457,7 @@ dialog.paypal-not-configured-dialog::backdrop {
   font-size: var(--commerce-font-size-sm);
 }
 
-/* Coupon remove button */
-.cart-summary-discount-item .discount-remove {
-  background: none;
-  border: none;
-  padding: 0 2px;
-  line-height: 1;
-  font-size: 16px;
-  color: var(--commerce-color-text-muted);
-  cursor: pointer;
-  transition: color 0.15s ease;
-}
-
-.cart-summary-discount-item .discount-remove:hover {
-  color: var(--commerce-color-error);
-}
-
-/* Auto-coupon pills (ID.me / affiliate) — wrap to their own row */
+/* Coupon pills wrap to their own row. */
 .cart-summary .coupon-pills {
   flex-basis: 100%;
   display: flex;
@@ -511,21 +495,10 @@ dialog.paypal-not-configured-dialog::backdrop {
   color: var(--commerce-color-error);
 }
 
-/* Affiliate code that does not discount the cart */
+/* Coupons that do not discount the cart. */
 .cart-summary .coupon-pill-ineligible {
   background: var(--commerce-color-warning-bg);
   border-color: var(--commerce-color-warning-border);
-}
-
-.cart-summary .coupon-notice {
-  flex-basis: 100%;
-  margin: 0;
-  padding: 10px 12px;
-  background: var(--commerce-color-warning-bg);
-  border: 1px solid var(--commerce-color-warning-border);
-  border-radius: var(--commerce-radius-badge);
-  color: var(--commerce-color-warning);
-  font-size: var(--commerce-font-size-sm);
 }
 
 /* Per-code rejection feedback from couponStatus */
