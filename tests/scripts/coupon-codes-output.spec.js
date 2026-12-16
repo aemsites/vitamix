@@ -26,7 +26,8 @@ const COUPON = {
 
 /**
  * @param {import('@playwright/test').Page} page
- * @param {{ codes?: string[], pageSize?: number }} [options] stored codes of the type
+ * @param {{ codes?: string[], pageSize?: number, repeatCursor?: boolean, pageDelayMs?: number }}
+ *   [options] stored codes of the type; repeatCursor always returns the first page's cursor
  */
 async function setup(page, options = {}) {
   const codes = [...(options.codes || [])];
@@ -80,7 +81,10 @@ async function setup(page, options = {}) {
       return;
     }
     if (path === 'coupons') {
-      const start = Number(target.searchParams.get('cursor') || 0);
+      if (options.pageDelayMs && target.searchParams.get('cursor')) {
+        await new Promise((r) => { setTimeout(r, options.pageDelayMs); });
+      }
+      const start = options.repeatCursor ? 0 : Number(target.searchParams.get('cursor') || 0);
       const end = Math.min(start + pageSize, codes.length);
       const cursor = end < codes.length ? String(end) : null;
       await route.fulfill({ json: { codes: codes.slice(start, end), cursor } });
@@ -138,6 +142,20 @@ test('generate batch lists the new codes to copy or download', async ({ page }) 
   await expect(page.locator('tr[data-cp-code-row]')).toHaveCount(3);
 });
 
+test('a single generated code reads in the singular', async ({ page }) => {
+  await setup(page);
+  await page.goto(PAGE);
+  await page.locator('[data-cp-batch]').first().click();
+  const form = subDialog(page, 'Generate batch of codes');
+  await form.locator('#cp-b-count').fill('1');
+  await form.locator('#cp-b-prefix').fill('one');
+  await form.locator('[data-cp-submit]').click();
+  const result = subDialog(page, 'Generated 1 code');
+  await expect(result.locator('.coupons-page-lead')).toContainText('Created 1 code for');
+  await result.locator('[data-cp-generated-copy]').click();
+  await expect(page.locator('.commerce-admin-toast')).toHaveText('Copied 1 code');
+});
+
 test('generate batch is limited to 500 codes', async ({ page }) => {
   const { calls } = await setup(page);
   await page.goto(PAGE);
@@ -176,4 +194,40 @@ test('export all is disabled without codes', async ({ page }) => {
   await setup(page);
   await page.goto(PAGE);
   await expect(page.locator('[data-cp-export-codes]').first()).toBeDisabled();
+});
+
+test('export all stays busy across a panel refresh and runs once', async ({ page }) => {
+  const codes = Array.from({ length: 2500 }, (_, i) => `EXP${i}`);
+  const { calls } = await setup(page, { codes, pageDelayMs: 400 });
+  await page.goto(PAGE);
+  const exportBtn = () => page.locator('[data-cp-export-codes]').first();
+  await expect(exportBtn()).toBeEnabled();
+  const before = calls.length;
+  const downloadPromise = page.waitForEvent('download');
+  await exportBtn().click();
+  await expect(exportBtn()).toHaveText(/^Exporting…/);
+  await page.locator('[data-cp-refresh-codes]').first().click();
+  await expect.poll(() => calls.slice(before).filter((c) => c.path === 'coupons' && !c.query.cursor).length).toBe(2);
+  await expect(exportBtn()).toBeDisabled();
+  await expect(exportBtn()).toHaveText(/^Exporting… [0-9,]+$/);
+  const download = await downloadPromise;
+  expect(await readFile(await download.path(), 'utf8')).toBe(`Code\n${codes.join('\n')}\n`);
+  await expect(exportBtn()).toHaveText('Export all');
+  await expect(exportBtn()).toBeEnabled();
+  const exportPages = calls.slice(before).filter((c) => c.path === 'coupons' && c.query.cursor);
+  expect(exportPages.map((c) => c.query.cursor)).toEqual(['1000', '2000']);
+});
+
+test('export all stops when the list repeats a cursor', async ({ page }) => {
+  const { calls } = await setup(page, { codes: Array.from({ length: 1500 }, (_, i) => `R${i}`), repeatCursor: true });
+  await page.goto(PAGE);
+  let downloads = 0;
+  page.on('download', () => { downloads += 1; });
+  const before = calls.length;
+  await page.locator('[data-cp-export-codes]').first().click();
+  await expect(page.locator('.commerce-admin-toast')).toHaveText('The codes list repeated a page; export stopped.');
+  await expect(page.locator('[data-cp-export-codes]').first()).toHaveText('Export all');
+  const pages = calls.slice(before).filter((c) => c.path === 'coupons' && c.query.cursor);
+  expect(pages.map((c) => c.query.cursor)).toEqual(['1000']);
+  expect(downloads).toBe(0);
 });

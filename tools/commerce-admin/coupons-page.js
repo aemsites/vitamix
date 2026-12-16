@@ -1433,6 +1433,9 @@ function couponIdFromRow(row) {
 }
 
 const state = {
+  /** Running "Export all": its coupon and codes fetched so far. */
+  /** @type {{ typeId: string, count: number } | null} */
+  codesExport: null,
   /** @type {'all'|'us'|'ca'|'mx'} */
   marketFilter: 'all',
   coupons: [],
@@ -1950,16 +1953,41 @@ async function fetchAllCouponCodes(typeId, onProgress) {
   return codes;
 }
 
-/** @param {HTMLButtonElement} btn */
-async function exportAllCouponCodes(btn) {
+function exportCodesButtonState() {
+  const run = state.codesExport;
+  if (run) {
+    return {
+      disabled: true,
+      label: run.count ? `Exporting… ${run.count.toLocaleString('en-US')}` : 'Exporting…',
+    };
+  }
+  return { disabled: !state.codes.length, label: 'Export all' };
+}
+
+function exportCodesButtonHtml() {
+  const { disabled, label } = exportCodesButtonState();
+  return `<button type="button" class="coupons-btn" data-cp-export-codes${disabled ? ' disabled' : ''}>${escapeHtml(label)}</button>`;
+}
+
+/** The panel may re-render during an export; update whichever button is shown. */
+function syncExportCodesButtons() {
+  const { disabled, label } = exportCodesButtonState();
+  document.querySelectorAll('[data-cp-export-codes]').forEach((btn) => {
+    if (!(btn instanceof HTMLButtonElement)) return;
+    btn.disabled = disabled;
+    btn.textContent = label;
+  });
+}
+
+async function exportAllCouponCodes() {
   const typeId = state.selectedCouponId;
-  if (!typeId || btn.disabled) return;
-  const label = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = 'Exporting…';
+  if (!typeId || state.codesExport) return;
+  state.codesExport = { typeId, count: 0 };
+  syncExportCodesButtons();
   try {
     const codes = await fetchAllCouponCodes(typeId, (n) => {
-      btn.textContent = `Exporting… ${n.toLocaleString('en-US')}`;
+      state.codesExport = { typeId, count: n };
+      syncExportCodesButtons();
     });
     if (!codes.length) {
       showToast('This coupon has no codes to export.', 'error');
@@ -1971,8 +1999,8 @@ async function exportAllCouponCodes(btn) {
     console.warn('[commerce-admin/coupons] export codes failed', { couponId: typeId, message: err?.message });
     showToast(err?.message || 'Export failed', 'error');
   } finally {
-    btn.disabled = false;
-    btn.textContent = label;
+    state.codesExport = null;
+    syncExportCodesButtons();
   }
 }
 
@@ -2675,7 +2703,7 @@ function renderCodesSection() {
       <button type="button" class="coupons-btn" data-cp-batch>Generate batch</button>
       <button type="button" class="coupons-btn coupons-btn-danger" data-cp-delete-codes disabled>Delete selected</button>
       ${state.codesNextCursor ? '<button type="button" class="coupons-btn" data-cp-next-codes>Next page</button>' : ''}
-      <button type="button" class="coupons-btn" data-cp-export-codes${state.codes.length ? '' : ' disabled'}>Export all</button>
+      ${exportCodesButtonHtml()}
     </div>
     <div class="coupons-table-wrap">
       <table class="coupons-data-table">
@@ -2820,8 +2848,8 @@ function bindCodesEvents(mount) {
       showToast(err.message || 'Failed', 'error');
     }
   });
-  mount.querySelector('[data-cp-export-codes]')?.addEventListener('click', (e) => {
-    exportAllCouponCodes(/** @type {HTMLButtonElement} */ (e.currentTarget));
+  mount.querySelector('[data-cp-export-codes]')?.addEventListener('click', () => {
+    exportAllCouponCodes();
   });
   mount.querySelector('[data-cp-add-codes]')?.addEventListener('click', () => openAddCodesDialog());
   mount.querySelector('[data-cp-batch]')?.addEventListener('click', () => openBatchDialog());
@@ -4981,7 +5009,7 @@ function openGeneratedCodesDialog(typeId, codes) {
       dlg.querySelector('[data-cp-generated-copy]')?.addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(codes.join('\n'));
-          showToast(`Copied ${n} codes`, 'success');
+          showToast(`Copied ${n} code${codes.length === 1 ? '' : 's'}`, 'success');
         } catch {
           showToast('Copy failed; select the codes and copy them instead', 'error');
         }
