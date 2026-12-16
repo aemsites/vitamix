@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  couponCodesCsv,
   couponImportFailuresTsv,
   couponImportSettings,
   couponImportZeroLimit,
@@ -291,4 +292,10 @@ test('40,000 rows parse quickly', () => {
   const batches = planCouponCodeImport('t', parsed.rows);
   assert.equal(batches.length, 40);
   assert.deepEqual(batches[0].body.items[0], { code: 'CODE0' });
+});
+
+test('couponCodesCsv writes a Code column that imports back', () => {
+  assert.equal(couponCodesCsv(['A-1', 'B_2']), 'Code\nA-1\nB_2\n');
+  assert.equal(couponCodesCsv(['X,Y', 'Q"R']), 'Code\n"X,Y"\n"Q""R"\n');
+  assert.deepEqual(parseCouponCodeImport(couponCodesCsv(['A-1', 'B_2'])).rows.map((r) => r.code), ['A-1', 'B_2']);
 });

@@ -1,0 +1,179 @@
+import { readFile } from 'node:fs/promises';
+import { test, expect } from '@playwright/test';
+
+const origin = 'http://commerce-admin.test';
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const PROD_HOST = 'api.adobecommerce.live';
+const TYPE_ID = 'us-2026-acme';
+const PAGE = `${origin}/tools/commerce-admin/coupons.html?stage=false&id=${TYPE_ID}`;
+
+function fakeJwt() {
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  return `${enc({ alg: 'none' })}.${enc({ exp, iat: exp - 60, email: 'admin@example.com' })}.sig`;
+}
+
+const COUPON = {
+  id: TYPE_ID,
+  name: 'Acme Inc',
+  country: 'us',
+  discountType: 'percentage',
+  discountValue: 10,
+  minimumOrderAmount: 0,
+  stackable: true,
+  allowManualEntry: true,
+};
+
+/**
+ * @param {import('@playwright/test').Page} page
+ * @param {{ codes?: string[], pageSize?: number }} [options] stored codes of the type
+ */
+async function setup(page, options = {}) {
+  const codes = [...(options.codes || [])];
+  const pageSize = options.pageSize || 1000;
+  const calls = [];
+  await page.addInitScript((token) => {
+    const s = JSON.stringify({ token, email: 'admin@example.com', roles: ['admin'] });
+    localStorage.setItem('pbus-auth-aemsites-vitamix-prod', s);
+    localStorage.setItem('pbus-auth-aemsites-vitamix-stage', s);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text) => { window.copiedText = text; } },
+    });
+  }, fakeJwt());
+  await page.route('**/*', (route) => route.abort());
+  await page.route(`${origin}/**`, async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const ext = pathname.slice(pathname.lastIndexOf('.'));
+    try {
+      await route.fulfill({ contentType: MIME[ext] || 'text/plain', body: await readFile(`.${pathname}`, 'utf8') });
+    } catch {
+      await route.fulfill({ status: 404, body: '' });
+    }
+  });
+  await page.route('https://fcors.org/**', async (route) => {
+    const req = route.request();
+    const target = new URL(new URL(req.url()).searchParams.get('url'));
+    const method = req.method();
+    if (target.pathname.endsWith('.json')) {
+      await route.fulfill({ json: { data: [] } });
+      return;
+    }
+    if (target.host !== PROD_HOST) {
+      await route.fulfill({ status: 404, json: {} });
+      return;
+    }
+    const path = decodeURIComponent(target.pathname.replace('/aemsites/sites/vitamix/', ''));
+    calls.push({ method, path, query: Object.fromEntries(target.searchParams) });
+    if (path === 'coupons/batch' && method === 'POST') {
+      const body = JSON.parse(req.postData() || '{}');
+      const created = Array.from({ length: body.count }, (_, i) => `${body.prefix.toUpperCase()}-GEN${String(i).padStart(4, '0')}`);
+      codes.push(...created);
+      await route.fulfill({ status: 201, json: { count: created.length, codes: created } });
+      return;
+    }
+    if (path === 'coupons/types') {
+      await route.fulfill({ json: { types: [COUPON] } });
+      return;
+    }
+    if (path === `coupons/types/${TYPE_ID}`) {
+      await route.fulfill({ json: COUPON });
+      return;
+    }
+    if (path === 'coupons') {
+      const start = Number(target.searchParams.get('cursor') || 0);
+      const end = Math.min(start + pageSize, codes.length);
+      const cursor = end < codes.length ? String(end) : null;
+      await route.fulfill({ json: { codes: codes.slice(start, end), cursor } });
+      return;
+    }
+    await route.fulfill({ json: {} });
+  });
+  return { calls, codes };
+}
+
+const subDialog = (page, title) => page.locator('dialog.coupons-dialog').filter({
+  has: page.locator('.coupons-dialog-title', { hasText: title }),
+});
+
+test('sub-dialog titles are inset like the dialog content', async ({ page }) => {
+  await setup(page);
+  await page.goto(PAGE);
+  await page.locator('[data-cp-batch]').first().click();
+  const dialog = subDialog(page, 'Generate batch of codes');
+  const box = await dialog.boundingBox();
+  const title = await dialog.locator('.coupons-dialog-title').boundingBox();
+  const lead = await dialog.locator('.coupons-page-lead').boundingBox();
+  expect(title.x - box.x).toBeGreaterThanOrEqual(16);
+  expect(title.y - box.y).toBeGreaterThanOrEqual(14);
+  expect(Math.abs(title.x - lead.x)).toBeLessThan(2);
+});
+
+test('generate batch lists the new codes to copy or download', async ({ page }) => {
+  await setup(page);
+  await page.goto(PAGE);
+  await page.locator('[data-cp-batch]').first().click();
+  const form = subDialog(page, 'Generate batch of codes');
+  await form.locator('#cp-b-count').fill('3');
+  await form.locator('#cp-b-prefix').fill('aff');
+  await form.locator('[data-cp-submit]').click();
+  await expect(form).toHaveCount(0);
+
+  const result = subDialog(page, 'Generated 3 codes');
+  await expect(result.locator('[data-cp-generated-codes]')).toHaveText('AFF-GEN0000\nAFF-GEN0001\nAFF-GEN0002');
+  await expect(result.locator('[data-cp-cancel]')).toBeHidden();
+
+  await result.locator('[data-cp-generated-copy]').click();
+  await expect(page.locator('.commerce-admin-toast')).toHaveText('Copied 3 codes');
+  expect(await page.evaluate(() => window.copiedText)).toBe('AFF-GEN0000\nAFF-GEN0001\nAFF-GEN0002');
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    result.locator('[data-cp-generated-download]').click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/^coupon-codes-us-2026-acme-\d{4}-\d{2}-\d{2}-prod\.csv$/);
+  expect(await readFile(await download.path(), 'utf8')).toBe('Code\nAFF-GEN0000\nAFF-GEN0001\nAFF-GEN0002\n');
+
+  await result.locator('[data-cp-submit]').click();
+  await expect(result).toHaveCount(0);
+  await expect(page.locator('tr[data-cp-code-row]')).toHaveCount(3);
+});
+
+test('generate batch is limited to 500 codes', async ({ page }) => {
+  const { calls } = await setup(page);
+  await page.goto(PAGE);
+  await page.locator('[data-cp-batch]').first().click();
+  const form = subDialog(page, 'Generate batch of codes');
+  await form.locator('#cp-b-count').fill('501');
+  await form.locator('#cp-b-prefix').fill('aff');
+  await form.locator('[data-cp-submit]').click();
+  await expect(page.locator('.commerce-admin-toast')).toHaveText('Count must be between 1 and 500');
+  expect(calls.filter((c) => c.path === 'coupons/batch')).toHaveLength(0);
+});
+
+test('export all pages through every code and saves a CSV', async ({ page }) => {
+  const codes = Array.from({ length: 2500 }, (_, i) => `EXP${i}`);
+  const { calls } = await setup(page, { codes });
+  await page.goto(PAGE);
+  await expect(page.locator('[data-cp-next-codes]')).toBeVisible();
+  const exportBtn = page.locator('[data-cp-export-codes]').first();
+  await expect(exportBtn).toBeEnabled();
+  const before = calls.filter((c) => c.path === 'coupons').length;
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    exportBtn.click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/^coupon-codes-us-2026-acme-\d{4}-\d{2}-\d{2}-prod\.csv$/);
+  expect(await readFile(await download.path(), 'utf8')).toBe(`Code\n${codes.join('\n')}\n`);
+  const pages = calls.filter((c) => c.path === 'coupons').slice(before);
+  expect(pages.map((c) => c.query.cursor || '')).toEqual(['', '1000', '2000']);
+  expect(pages.every((c) => c.query.type === TYPE_ID && c.query.limit === '1000')).toBe(true);
+  await expect(page.locator('.commerce-admin-toast')).toContainText('Exported 2,500 codes');
+  await expect(exportBtn).toHaveText('Export all');
+  await expect(exportBtn).toBeEnabled();
+});
+
+test('export all is disabled without codes', async ({ page }) => {
+  await setup(page);
+  await page.goto(PAGE);
+  await expect(page.locator('[data-cp-export-codes]').first()).toBeDisabled();
+});
