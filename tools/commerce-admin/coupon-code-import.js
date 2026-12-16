@@ -439,3 +439,12 @@ export function formatCouponImportValue(field, value) {
   }
   return field === 'expiresAt' ? formatInstantInEastern(String(value)) : String(value);
 }
+
+/**
+ * Code names as a one-column CSV with a `Code` header (re-importable).
+ * @param {string[]} codes
+ */
+export function couponCodesCsv(codes) {
+  const cell = (c) => (/[",\r\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c);
+  return `${['Code', ...codes.map((c) => cell(String(c)))].join('\n')}\n`;
+}

@@ -109,7 +109,16 @@ moves there too. Existing codes are never changed.
   so the rows can be fixed and pasted back in with the same settings; `Error` and `Line` are
   ignored.
 
-**Generate batch** creates up to 500 random codes per request.
+**Generate batch** creates up to 500 random codes per request, then lists them with **Copy
+codes** and **Download CSV**.
+
+**Export all** pages through every code of the coupon (`GET coupons?type=…`, 1,000 per page)
+and saves `coupon-codes-{coupon}-{date}-{environment}.csv`: one `Code` column, which the
+spreadsheet import reads back. To open it in Excel, use **Data → From Text/CSV** and set the
+`Code` column to **Text**: opened directly, Excel changes codes that look like numbers (`00123`
+→ `123`, `1E5` → `100000`) or start with `-`, and a file saved from there would import different
+codes. The same
+applies to codes pasted from **Copy codes**.
 
 ## Coupon groups
 

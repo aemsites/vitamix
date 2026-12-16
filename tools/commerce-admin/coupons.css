@@ -1571,6 +1571,15 @@ tr.coupons-code-row:hover {
   color: #202223;
 }
 
+.coupons-dialog-editor-header {
+  flex-shrink: 0;
+  padding: 16px 18px 0;
+}
+
+.coupons-dialog-editor-header .coupons-dialog-title {
+  margin: 0;
+}
+
 .coupons-dialog-editor .coupons-dialog-editor-header {
   flex-shrink: 0;
   padding: 14px 20px;
@@ -2134,6 +2143,17 @@ tr.coupons-code-row:hover {
   font-size: 12px;
   white-space: pre;
   user-select: all;
+}
+
+.cp-generated-codes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.cp-import-pre.cp-generated-codes {
+  max-height: min(50vh, 24rem);
 }
 
 .cp-add-codes-status-head {

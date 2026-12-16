@@ -24,6 +24,7 @@ import {
   couponImportFailuresTsv,
   couponImportSettings,
   couponImportZeroLimit,
+  couponCodesCsv,
   decodeCouponImportFile,
   formatCouponImportValue,
   parseCouponCodeImport,
@@ -1432,6 +1433,9 @@ function couponIdFromRow(row) {
 }
 
 const state = {
+  /** Running "Export all": its coupon and codes fetched so far. */
+  /** @type {{ typeId: string, count: number } | null} */
+  codesExport: null,
   /** @type {'all'|'us'|'ca'|'mx'} */
   marketFilter: 'all',
   coupons: [],
@@ -1916,6 +1920,87 @@ async function fetchCodesForCoupon({ append } = {}) {
   state.codesNextCursor = next;
   if (!append && state.codes.length && !pickCouponCodeString(state.codes[0])) {
     console.warn('[commerce-admin/coupons] first code row has no recognized code field; sample:', state.codes[0]);
+  }
+}
+
+/**
+ * Every code name of a coupon, paging through the codes list.
+ * @param {string} typeId
+ * @param {(count: number) => void} [onProgress]
+ * @returns {Promise<string[]>}
+ */
+async function fetchAllCouponCodes(typeId, onProgress) {
+  const codes = [];
+  const seen = new Set();
+  let cursor = '';
+  do {
+    const qs = new URLSearchParams({ type: typeId, limit: '1000', _codes: String(Date.now()) });
+    if (cursor) qs.set('cursor', cursor);
+    // eslint-disable-next-line no-await-in-loop -- each page needs the previous cursor
+    const resp = await couponsApiFetch(`coupons?${qs}`, { method: 'GET', cache: 'no-store' });
+    // eslint-disable-next-line no-await-in-loop
+    const data = await resp.json();
+    asArray(data, ['codes', 'items', 'data', 'results', 'values', 'generated'])
+      .map(pickCouponCodeString)
+      .filter(Boolean)
+      .forEach((c) => codes.push(c));
+    const next = data && typeof data === 'object' && data.cursor ? String(data.cursor) : '';
+    if (next && seen.has(next)) throw new Error('The codes list repeated a page; export stopped.');
+    seen.add(next);
+    cursor = next;
+    onProgress?.(codes.length);
+  } while (cursor);
+  return codes;
+}
+
+function exportCodesButtonState() {
+  const run = state.codesExport;
+  if (run) {
+    return {
+      disabled: true,
+      label: run.count ? `Exporting… ${run.count.toLocaleString('en-US')}` : 'Exporting…',
+    };
+  }
+  return { disabled: !state.codes.length, label: 'Export all' };
+}
+
+function exportCodesButtonHtml() {
+  const { disabled, label } = exportCodesButtonState();
+  return `<button type="button" class="coupons-btn" data-cp-export-codes${disabled ? ' disabled' : ''}>${escapeHtml(label)}</button>`;
+}
+
+/** The panel may re-render during an export; update whichever button is shown. */
+function syncExportCodesButtons() {
+  const { disabled, label } = exportCodesButtonState();
+  document.querySelectorAll('[data-cp-export-codes]').forEach((btn) => {
+    if (!(btn instanceof HTMLButtonElement)) return;
+    btn.disabled = disabled;
+    btn.textContent = label;
+  });
+}
+
+async function exportAllCouponCodes() {
+  const typeId = state.selectedCouponId;
+  if (!typeId || state.codesExport) return;
+  state.codesExport = { typeId, count: 0 };
+  syncExportCodesButtons();
+  try {
+    const codes = await fetchAllCouponCodes(typeId, (n) => {
+      state.codesExport = { typeId, count: n };
+      syncExportCodesButtons();
+    });
+    if (!codes.length) {
+      showToast('This coupon has no codes to export.', 'error');
+      return;
+    }
+    const filename = downloadCouponCodesCsv(typeId, codes);
+    showToast(`Exported ${codes.length.toLocaleString('en-US')} codes to ${filename}`, 'success');
+  } catch (err) {
+    console.warn('[commerce-admin/coupons] export codes failed', { couponId: typeId, message: err?.message });
+    showToast(err?.message || 'Export failed', 'error');
+  } finally {
+    state.codesExport = null;
+    syncExportCodesButtons();
   }
 }
 
@@ -2618,6 +2703,7 @@ function renderCodesSection() {
       <button type="button" class="coupons-btn" data-cp-batch>Generate batch</button>
       <button type="button" class="coupons-btn coupons-btn-danger" data-cp-delete-codes disabled>Delete selected</button>
       ${state.codesNextCursor ? '<button type="button" class="coupons-btn" data-cp-next-codes>Next page</button>' : ''}
+      ${exportCodesButtonHtml()}
     </div>
     <div class="coupons-table-wrap">
       <table class="coupons-data-table">
@@ -2761,6 +2847,9 @@ function bindCodesEvents(mount) {
       });
       showToast(err.message || 'Failed', 'error');
     }
+  });
+  mount.querySelector('[data-cp-export-codes]')?.addEventListener('click', () => {
+    exportAllCouponCodes();
   });
   mount.querySelector('[data-cp-add-codes]')?.addEventListener('click', () => openAddCodesDialog());
   mount.querySelector('[data-cp-batch]')?.addEventListener('click', () => openBatchDialog());
@@ -3302,13 +3391,8 @@ function couponsJsonForExport(rows) {
   return `${JSON.stringify(list, null, 2)}\n`;
 }
 
-function downloadCouponExportJson(text) {
-  const raw = String(text || '');
-  if (!raw.trim()) throw new Error('Nothing to download — the JSON array is empty.');
-  const stamp = new Date().toISOString().slice(0, 10);
-  const market = state.marketFilter === 'all' ? 'all' : state.marketFilter;
-  const filename = commerceExportFilename(`coupons-${market}-${stamp}.json`);
-  const blob = new Blob([raw], { type: 'application/json' });
+function downloadCouponFile(text, filename, type) {
+  const blob = new Blob([text], { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -3319,6 +3403,22 @@ function downloadCouponExportJson(text) {
   a.remove();
   URL.revokeObjectURL(url);
   return filename;
+}
+
+/** Download code names as `coupon-codes-{typeId}-{date}-{env}.csv`. */
+function downloadCouponCodesCsv(typeId, codes) {
+  const stamp = new Date().toISOString().slice(0, 10);
+  const filename = commerceExportFilename(`coupon-codes-${typeId}-${stamp}.csv`);
+  return downloadCouponFile(couponCodesCsv(codes), filename, 'text/csv;charset=utf-8');
+}
+
+function downloadCouponExportJson(text) {
+  const raw = String(text || '');
+  if (!raw.trim()) throw new Error('Nothing to download — the JSON array is empty.');
+  const stamp = new Date().toISOString().slice(0, 10);
+  const market = state.marketFilter === 'all' ? 'all' : state.marketFilter;
+  const filename = commerceExportFilename(`coupons-${market}-${stamp}.json`);
+  return downloadCouponFile(raw, filename, 'application/json');
 }
 
 function couponImportLabel(index, id) {
@@ -4885,6 +4985,45 @@ async function openEditCodeDialog(raw) {
   );
 }
 
+/**
+ * Lists generated codes so they can be copied or saved.
+ * @param {string} typeId
+ * @param {string[]} codes
+ */
+function openGeneratedCodesDialog(typeId, codes) {
+  const n = codes.length.toLocaleString('en-US');
+  const inner = `
+    <p class="coupons-page-lead">Created <strong>${n}</strong> code${codes.length === 1 ? '' : 's'} for <strong>${escapeHtml(typeId)}</strong>. Copy them or download them as a CSV file.</p>
+    <div class="cp-generated-codes-actions">
+      <button type="button" class="coupons-btn" data-cp-generated-copy>Copy codes</button>
+      <button type="button" class="coupons-btn" data-cp-generated-download>Download CSV</button>
+    </div>
+    <pre class="cp-import-pre cp-generated-codes" data-cp-generated-codes>${escapeHtml(codes.join('\n'))}</pre>`;
+  openDialog(
+    `Generated ${n} code${codes.length === 1 ? '' : 's'}`,
+    inner,
+    async () => undefined,
+    (dlg) => {
+      const cancel = dlg.querySelector('[data-cp-cancel]');
+      if (cancel instanceof HTMLElement) cancel.hidden = true;
+      dlg.querySelector('[data-cp-generated-copy]')?.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(codes.join('\n'));
+          showToast(`Copied ${n} code${codes.length === 1 ? '' : 's'}`, 'success');
+        } catch {
+          showToast('Copy failed; select the codes and copy them instead', 'error');
+        }
+      });
+      dlg.querySelector('[data-cp-generated-download]')?.addEventListener('click', () => {
+        const filename = downloadCouponCodesCsv(typeId, codes);
+        showToast(`Saved ${filename}`, 'success');
+      });
+    },
+    'coupons-dialog-wide',
+    'Done',
+  );
+}
+
 function openBatchDialog() {
   if (!state.selectedCouponId) return;
   openDialog(
@@ -4948,13 +5087,20 @@ function openBatchDialog() {
         if (!Number.isFinite(dv)) throw new Error('Override value required when override is checked');
         body.discountOverride = { discountType: dt, discountValue: dv };
       }
-      await couponsApiFetch('coupons/batch', {
+      const resp = await couponsApiFetch('coupons/batch', {
         method: 'POST',
         body: JSON.stringify(body),
       });
-      showToast('Batch created', 'success');
-      await fetchCodesForCoupon();
-      afterCodesRefresh();
+      const data = await resp.json().catch(() => null);
+      const codes = Array.isArray(data?.codes) ? data.codes.map(String) : [];
+      try {
+        await fetchCodesForCoupon();
+        afterCodesRefresh();
+      } catch (err) {
+        console.warn('[commerce-admin/coupons] codes refresh failed', err?.message || err);
+      }
+      if (codes.length) openGeneratedCodesDialog(body.typeId, codes);
+      else showToast('Batch created', 'success');
     },
     (dlg) => {
       const cb = dlg.querySelector('#cp-b-override');
@@ -4969,6 +5115,7 @@ function openBatchDialog() {
       sync();
     },
     'coupons-dialog-wide',
+    'Generate codes',
   );
 }
 
