@@ -9,6 +9,7 @@ import {
   parseCouponCodeImport,
   parseCouponExpiryCell,
   parseCouponIntCell,
+  planCouponCodeGeneration,
   planCouponCodeImport,
   summarizeCouponCodeImport,
 } from '../../tools/commerce-admin/coupon-code-import.js';
@@ -298,4 +299,14 @@ test('couponCodesCsv writes a Code column that imports back', () => {
   assert.equal(couponCodesCsv(['A-1', 'B_2']), 'Code\nA-1\nB_2\n');
   assert.equal(couponCodesCsv(['X,Y', 'Q"R']), 'Code\n"X,Y"\n"Q""R"\n');
   assert.deepEqual(parseCouponCodeImport(couponCodesCsv(['A-1', 'B_2'])).rows.map((r) => r.code), ['A-1', 'B_2']);
+});
+
+test('planCouponCodeGeneration splits counts into API-sized batches', () => {
+  assert.deepEqual(planCouponCodeGeneration(1), [1]);
+  assert.deepEqual(planCouponCodeGeneration(500), [500]);
+  assert.deepEqual(planCouponCodeGeneration(1200), [500, 500, 200]);
+  assert.equal(planCouponCodeGeneration(10000).length, 20);
+  assert.deepEqual(planCouponCodeGeneration(0), []);
+  assert.deepEqual(planCouponCodeGeneration('x'), []);
+  assert.deepEqual(planCouponCodeGeneration(7, 3), [3, 3, 1]);
 });
