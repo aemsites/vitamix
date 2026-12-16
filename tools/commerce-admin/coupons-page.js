@@ -18,6 +18,16 @@ import {
   apiFetch, getApiEnvironment, getAuthState, commerceExportFilename,
 } from './commerce-otp-api.js';
 import waitForCommerceAuthReady from './commerce-wait-auth-ready.js';
+import {
+  COUPON_IMPORT_BATCH_SIZE,
+  COUPON_IMPORT_FIELD_LABELS,
+  couponImportFailuresTsv,
+  couponImportSettings,
+  formatCouponImportValue,
+  parseCouponCodeImport,
+  planCouponCodeImport,
+  summarizeCouponCodeImport,
+} from './coupon-code-import.js';
 import { wireDialogEscapeDismiss } from './commerce-dialog-dismiss.js';
 import { createDetailModalHeaderShell } from './commerce-detail-modal-json.js';
 import { mountCrossEnvCopyInToolbar } from './commerce-promote-production.js';
@@ -4261,53 +4271,6 @@ function openEditCouponDialog() {
   );
 }
 
-function parseExpiresCellToLocal(raw) {
-  const s = String(raw || '').trim();
-  if (!s) return '';
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s) && !/(?:[zZ]|[+-]\d{2}:\d{2})$/.test(s)) {
-    return s.slice(0, 16);
-  }
-  return isoToEasternDatetimeLocal(s);
-}
-
-function isCouponCodesTsvHeaderLine(parts) {
-  const a = String(parts[0] || '').trim().toLowerCase();
-  return a === 'code' || a === 'coupon code' || a === 'couponcode';
-}
-
-/**
- * First TSV column is the coupon code; optional Expires and limits in later columns.
- * @param {string} text
- * @return {Array<{ code: string, expiresLocal?: string, usageLimit?: number,
- *   usesPerCustomer?: number }>}
- */
-function parseCouponCodesTsv(text) {
-  const raw = String(text || '').replace(/^\uFEFF/, '');
-  const splitLines = raw.split(/\r\n|\n|\r/).map((l) => l.replace(/\r$/, ''));
-  const trimmed = splitLines.filter((line) => line.trim());
-  const allParts = trimmed.map((line) => line.split('\t').map((c) => c.trim()));
-  const dataRows = allParts.length && isCouponCodesTsvHeaderLine(allParts[0])
-    ? allParts.slice(1)
-    : allParts;
-  return dataRows
-    .filter((parts) => parts[0])
-    .map((parts) => {
-      const code = parts[0];
-      /** @type {{ code: string, expiresLocal?: string, usageLimit?: number,
-       *   usesPerCustomer?: number }} */
-      const row = { code };
-      if (parts[1]) {
-        const el = parseExpiresCellToLocal(parts[1]);
-        if (el) row.expiresLocal = el;
-      }
-      const lim = readOptionalInt(parts[2]);
-      if (lim != null) row.usageLimit = lim;
-      const upc = readOptionalInt(parts[3]);
-      if (upc != null) row.usesPerCustomer = upc;
-      return row;
-    });
-}
-
 /**
  * @param {{ code?: string, expiresLocal?: string, usageLimit?: number,
  *   usesPerCustomer?: number }} [row]
@@ -4349,105 +4312,157 @@ function refreshAddCodesLineIndices(dlg) {
   });
 }
 
-/** @param {HTMLDialogElement} dlg */
-function readCouponCodeBodiesFromAddGrid(dlg) {
-  const typeId = state.selectedCouponId;
+/**
+ * Grid rows as import rows; `line` is the grid row number.
+ * @param {HTMLDialogElement} dlg
+ */
+function readCouponCodeRowsFromAddGrid(dlg) {
   const lines = [...dlg.querySelectorAll('tr[data-cp-add-code-line]')];
-  return lines.map((tr) => {
-    const code = tr.querySelector('[data-cp-add-code-val]')?.value?.trim() ?? '';
-    /** @type {{ code: string, typeId: string, expiresAt?: string, usageLimit?: number,
-     *   usesPerCustomer?: number }} */
-    const body = { code, typeId };
+  return lines.map((tr, i) => {
+    const code = tr.querySelector('[data-cp-add-code-val]')?.value?.trim().toUpperCase() ?? '';
+    const row = { line: i + 1, code };
     const expLocal = tr.querySelector('[data-cp-add-code-exp]')?.value ?? '';
     if (expLocal) {
       const iso = easternDatetimeLocalToIso(expLocal);
-      if (iso) body.expiresAt = iso;
+      if (iso) row.expiresAt = iso;
     }
     const lim = readOptionalInt(tr.querySelector('[data-cp-add-code-limit]')?.value ?? '');
-    if (lim != null) body.usageLimit = lim;
+    if (lim != null) row.usageLimit = lim;
     const upc = readOptionalInt(tr.querySelector('[data-cp-add-code-per]')?.value ?? '');
-    if (upc != null) body.usesPerCustomer = upc;
-    return body;
-  }).filter((b) => b.code);
+    if (upc != null) row.usesPerCustomer = upc;
+    return row;
+  }).filter((r) => r.code);
 }
 
-/** @param {HTMLDialogElement} dlg */
-function wireAddCodesGridPasteExpansion(dlg) {
-  const tbody = dlg.querySelector('#cp-add-codes-tbody');
-  if (!tbody) return;
-  tbody.addEventListener('paste', (e) => {
-    const { target, clipboardData } = e;
-    if (!(target instanceof HTMLInputElement) || !target.matches('[data-cp-add-code-val]')) return;
-    const text = clipboardData?.getData('text/plain') ?? '';
-    if (!text.includes('\n') && !text.includes('\r')) return;
-    const lines = text.split(/\r\n|\n|\r/).map((l) => l.replace(/\r$/, ''))
-      .filter((l) => l.trim() !== '');
-    if (lines.length <= 1) return;
-    e.preventDefault();
-    const startTr = target.closest('tr[data-cp-add-code-line]');
-    if (!startTr || !tbody.contains(startTr)) return;
-    const allRows = [...tbody.querySelectorAll('tr[data-cp-add-code-line]')];
-    const startIdx = allRows.indexOf(/** @type {HTMLTableRowElement} */ (startTr));
-    if (startIdx < 0) return;
-    lines.forEach((lineText, j) => {
-      const parts = lineText.split('\t').map((c) => c.trim());
-      const code = (parts[0] || '').trim();
-      if (!code) return;
-      let tr = tbody.querySelectorAll('tr[data-cp-add-code-line]')[startIdx + j];
-      if (!tr) {
-        tbody.insertAdjacentHTML('beforeend', couponAddCodesRowHtml({}));
-        const list = tbody.querySelectorAll('tr[data-cp-add-code-line]');
-        tr = list[list.length - 1];
-      }
-      if (!tr) return;
-      const codeEl = tr.querySelector('[data-cp-add-code-val]');
-      if (codeEl instanceof HTMLInputElement) codeEl.value = code;
-      const expEl = tr.querySelector('[data-cp-add-code-exp]');
-      if (parts[1] && expEl instanceof HTMLInputElement) {
-        const el = parseExpiresCellToLocal(parts[1]);
-        if (el) expEl.value = el;
-      }
-      const limEl = tr.querySelector('[data-cp-add-code-limit]');
-      const lim = readOptionalInt(parts[2]);
-      if (lim != null && limEl instanceof HTMLInputElement) limEl.value = String(lim);
-      const perEl = tr.querySelector('[data-cp-add-code-per]');
-      const upc = readOptionalInt(parts[3]);
-      if (upc != null && perEl instanceof HTMLInputElement) perEl.value = String(upc);
-    });
-    refreshAddCodesLineIndices(dlg);
-  });
+const ADD_CODES_SUBMIT_LABEL = 'Create codes';
+const ADD_CODES_PREVIEW_SAMPLE = 10;
+const ADD_CODES_PROBLEMS_SHOWN = 20;
+const ADD_CODES_CONCURRENCY = 2;
+
+const fmtCount = (n) => Number(n).toLocaleString('en-US');
+
+function getAddCodesDialogControls(dlg) {
+  return {
+    submit: dlg.querySelector('[data-cp-submit]'),
+    cancel: dlg.querySelector('[data-cp-cancel]'),
+    status: dlg.querySelector('[data-cp-add-codes-status]'),
+  };
 }
 
-/**
- * @param {HTMLDialogElement} dlg
- * @param {Array<{ code: string, expiresLocal?: string, usageLimit?: number,
- *   usesPerCustomer?: number }>} parsed
- * @param {'replace' | 'append'} mode
- */
-function applyCouponCodesTsvToGrid(dlg, parsed, mode) {
-  const tbody = dlg.querySelector('#cp-add-codes-tbody');
-  if (!tbody) return;
-  if (!parsed.length) {
-    showToast(
-      'No valid rows — one code per line, or tab-separated columns starting with Code.',
-      'error',
-    );
+/** @returns {ReturnType<typeof parseCouponCodeImport> | null} */
+function addCodesImportState(dlg) {
+  const text = dlg.querySelector('#cp-add-codes-tsv-paste')?.value ?? '';
+  return text.trim() ? parseCouponCodeImport(text) : null;
+}
+
+function syncAddCodesSubmit(dlg, parsed) {
+  const { submit } = getAddCodesDialogControls(dlg);
+  if (!(submit instanceof HTMLButtonElement)) return;
+  if (!parsed) {
+    submit.disabled = false;
+    submit.textContent = ADD_CODES_SUBMIT_LABEL;
     return;
   }
-  if (mode === 'replace') {
-    tbody.innerHTML = parsed.map((r) => couponAddCodesRowHtml(r)).join('');
-  } else {
-    parsed.forEach((r) => {
-      tbody.insertAdjacentHTML('beforeend', couponAddCodesRowHtml(r));
-    });
+  const n = parsed.rows.length;
+  submit.disabled = parsed.blocking.length > 0;
+  submit.textContent = n ? `Import ${fmtCount(n)} code${n === 1 ? '' : 's'}` : 'Import codes';
+}
+
+function couponImportColumnHtml(col) {
+  const reads = {
+    code: 'Code',
+    ignored: 'Ignored',
+    empty: 'Ignored (empty)',
+    unrecognized: 'Not recognized',
+  };
+  const readAs = col.field ? COUPON_IMPORT_FIELD_LABELS[col.field] : (reads[col.kind] || 'Ignored');
+  const kinds = { date: 'dates', integer: 'whole numbers' };
+  const values = col.values ? `${fmtCount(col.values)} ${kinds[col.kind] || 'values'}` : '—';
+  const cls = col.kind === 'unrecognized' ? ' class="cp-import-bad"' : '';
+  return `<tr${cls}><td>${escapeHtml(col.label)}</td><td>${escapeHtml(readAs)}</td><td>${escapeHtml(values)}</td></tr>`;
+}
+
+function couponImportSettingsHtml(parsed) {
+  const settings = couponImportSettings(parsed.rows);
+  const mapped = new Set(parsed.columns.map((c) => c.field).filter(Boolean));
+  const items = ['expiresAt', 'usageLimit', 'usesPerCustomer'].map((f) => {
+    const s = settings[f];
+    const value = s.shared
+      ? `${formatCouponImportValue(f, s.value)}${mapped.has(f) ? ' (all codes)' : ''}`
+      : `varies (${fmtCount(s.distinct)} values)`;
+    return `<li><span>${escapeHtml(COUPON_IMPORT_FIELD_LABELS[f])}:</span> <strong>${escapeHtml(value)}</strong></li>`;
+  });
+  return `<ul class="cp-import-settings">${items.join('')}</ul>`;
+}
+
+function renderAddCodesImportPreview(dlg, parsed) {
+  const box = dlg.querySelector('[data-cp-import-preview]');
+  if (!box) return;
+  if (!parsed) {
+    box.innerHTML = '';
+    box.hidden = true;
+    return;
   }
-  refreshAddCodesLineIndices(dlg);
-  showToast(`${mode === 'replace' ? 'Replaced with' : 'Appended'} ${parsed.length} row(s)`, 'success');
+  box.hidden = false;
+  const { rows, problems, blocking } = parsed;
+  const batches = Math.ceil(rows.length / COUPON_IMPORT_BATCH_SIZE);
+  const headParts = [
+    `<strong>${fmtCount(rows.length)}</strong> code${rows.length === 1 ? '' : 's'} to import into <strong>${escapeHtml(state.selectedCouponId)}</strong>`,
+    problems.length ? `<strong>${fmtCount(problems.length)}</strong> row${problems.length === 1 ? '' : 's'} skipped` : '',
+    batches > 1 ? `${fmtCount(batches)} requests` : '',
+    parsed.header ? 'header row found' : 'no header row',
+  ].filter(Boolean);
+  const blockingHtml = blocking.length
+    ? `<div class="cp-import-blocking" role="alert"><strong>Fix before importing:</strong><ul>${blocking.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul></div>`
+    : '';
+  const problemLines = problems.slice(0, ADD_CODES_PROBLEMS_SHOWN)
+    .map((p) => `Line ${p.line}${p.code ? ` ${p.code}` : ''}: ${p.message}`);
+  if (problems.length > ADD_CODES_PROBLEMS_SHOWN) {
+    problemLines.push(`… and ${fmtCount(problems.length - ADD_CODES_PROBLEMS_SHOWN)} more (listed after the import)`);
+  }
+  const problemsHtml = problems.length
+    ? `<p class="cp-import-subhead">Skipped rows</p><pre class="cp-import-pre">${escapeHtml(problemLines.join('\n'))}</pre>`
+    : '';
+  const sample = rows.slice(0, ADD_CODES_PREVIEW_SAMPLE).map((r) => `<tr>
+      <td>${r.line}</td><td><code>${escapeHtml(r.code)}</code></td>
+      <td>${escapeHtml(formatCouponImportValue('expiresAt', r.expiresAt))}</td>
+      <td>${escapeHtml(formatCouponImportValue('usageLimit', r.usageLimit))}</td>
+      <td>${escapeHtml(formatCouponImportValue('usesPerCustomer', r.usesPerCustomer))}</td>
+    </tr>`).join('');
+  const sampleHtml = rows.length
+    ? `<p class="cp-import-subhead">First ${fmtCount(Math.min(rows.length, ADD_CODES_PREVIEW_SAMPLE))} of ${fmtCount(rows.length)}</p>
+      <table class="coupons-data-table cp-import-table" aria-label="Sample codes">
+        <thead><tr><th scope="col">Line</th><th scope="col">Code</th><th scope="col">Expires (ET)</th><th scope="col">Total use limit</th><th scope="col">Uses / customer</th></tr></thead>
+        <tbody>${sample}</tbody>
+      </table>`
+    : '';
+  box.innerHTML = `
+    <p class="cp-import-summary">${headParts.join(' · ')}</p>
+    ${blockingHtml}
+    <table class="coupons-data-table cp-import-table" aria-label="Columns">
+      <thead><tr><th scope="col">Column</th><th scope="col">Read as</th><th scope="col">Values</th></tr></thead>
+      <tbody>${parsed.columns.map(couponImportColumnHtml).join('')}</tbody>
+    </table>
+    ${rows.length ? couponImportSettingsHtml(parsed) : ''}
+    ${problemsHtml}
+    ${sampleHtml}`;
+}
+
+function refreshAddCodesImport(dlg) {
+  const parsed = addCodesImportState(dlg);
+  const grid = dlg.querySelector('[data-cp-add-codes-grid-section]');
+  if (grid instanceof HTMLElement) grid.hidden = Boolean(parsed);
+  renderAddCodesImportPreview(dlg, parsed);
+  syncAddCodesSubmit(dlg, parsed);
+  const { status } = getAddCodesDialogControls(dlg);
+  if (parsed && status && !status.hidden) resetAddCodesStatus(dlg);
 }
 
 /** @param {HTMLDialogElement} dlg */
 function wireAddCodesDialog(dlg) {
   const tbody = dlg.querySelector('#cp-add-codes-tbody');
+  const ta = /** @type {HTMLTextAreaElement | null} */ (dlg.querySelector('#cp-add-codes-tsv-paste'));
+  const details = dlg.querySelector('.cp-add-codes-tsv-import');
   dlg.querySelector('[data-cp-add-code-row-add]')?.addEventListener('click', () => {
     if (!tbody) return;
     tbody.insertAdjacentHTML('beforeend', couponAddCodesRowHtml({}));
@@ -4462,38 +4477,44 @@ function wireAddCodesDialog(dlg) {
     line.remove();
     refreshAddCodesLineIndices(dlg);
   });
-  const ta = /** @type {HTMLTextAreaElement | null} */ (dlg.querySelector('#cp-add-codes-tsv-paste'));
+  // A multi-line paste into the grid goes to the spreadsheet import instead.
+  tbody?.addEventListener('paste', (e) => {
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    if (!ta || !/[\r\n]./.test(text.trim())) return;
+    e.preventDefault();
+    ta.value = text;
+    if (details instanceof HTMLDetailsElement) details.open = true;
+    refreshAddCodesImport(dlg);
+  });
+  let timer;
+  ta?.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => refreshAddCodesImport(dlg), 200);
+  });
+  const file = /** @type {HTMLInputElement | null} */ (dlg.querySelector('[data-cp-add-codes-file]'));
+  file?.addEventListener('change', async () => {
+    const f = file.files?.[0];
+    if (!f || !ta) return;
+    ta.value = await f.text();
+    file.value = '';
+    refreshAddCodesImport(dlg);
+  });
   dlg.querySelector('[data-cp-add-codes-tsv-clear]')?.addEventListener('click', () => {
     if (ta) ta.value = '';
+    refreshAddCodesImport(dlg);
   });
-  dlg.querySelector('[data-cp-add-codes-tsv-replace]')?.addEventListener('click', () => {
+  dlg.addEventListener('click', async (e) => {
+    const btn = /** @type {HTMLElement} */ (e.target).closest('[data-cp-add-codes-copy]');
+    if (!btn) return;
+    const text = dlg.querySelector('[data-cp-add-codes-failures]')?.textContent ?? '';
     try {
-      const parsed = parseCouponCodesTsv(ta?.value ?? '');
-      applyCouponCodesTsvToGrid(dlg, parsed, 'replace');
-    } catch (err) {
-      showToast(err?.message || 'Import failed', 'error');
-    }
-  });
-  dlg.querySelector('[data-cp-add-codes-tsv-append]')?.addEventListener('click', () => {
-    try {
-      const parsed = parseCouponCodesTsv(ta?.value ?? '');
-      applyCouponCodesTsvToGrid(dlg, parsed, 'append');
-    } catch (err) {
-      showToast(err?.message || 'Import failed', 'error');
+      await navigator.clipboard.writeText(text);
+      showToast('Copied failed rows', 'success');
+    } catch {
+      showToast('Copy failed; select the rows and copy them instead', 'error');
     }
   });
   refreshAddCodesLineIndices(dlg);
-  wireAddCodesGridPasteExpansion(dlg);
-}
-
-const ADD_CODES_SUBMIT_LABEL = 'Create codes';
-
-function getAddCodesDialogControls(dlg) {
-  return {
-    submit: dlg.querySelector('[data-cp-submit]'),
-    cancel: dlg.querySelector('[data-cp-cancel]'),
-    status: dlg.querySelector('[data-cp-add-codes-status]'),
-  };
 }
 
 function clearAddCodesRowErrors(dlg) {
@@ -4506,7 +4527,7 @@ function clearAddCodesRowErrors(dlg) {
 function markAddCodesRowErrors(dlg, fails) {
   const byCode = new Map(fails.map((f) => [f.code, f.message]));
   dlg.querySelectorAll('tr[data-cp-add-code-line]').forEach((tr) => {
-    const code = tr.querySelector('[data-cp-add-code-val]')?.value?.trim() ?? '';
+    const code = tr.querySelector('[data-cp-add-code-val]')?.value?.trim().toUpperCase() ?? '';
     const msg = byCode.get(code);
     if (msg) {
       tr.setAttribute('data-cp-add-code-failed', '1');
@@ -4515,51 +4536,57 @@ function markAddCodesRowErrors(dlg, fails) {
   });
 }
 
-function setAddCodesProgress(dlg, { current, total, failCount = 0 }) {
+function setAddCodesProgress(dlg, { current, total }) {
   const { submit, cancel, status } = getAddCodesDialogControls(dlg);
   if (submit instanceof HTMLButtonElement) {
     submit.disabled = true;
-    submit.textContent = `Creating… (${current}/${total})`;
+    submit.textContent = `Creating… (${fmtCount(current)}/${fmtCount(total)})`;
   }
   if (cancel instanceof HTMLButtonElement) cancel.disabled = true;
   if (status) {
     status.hidden = false;
     status.className = 'cp-add-codes-status cp-add-codes-status-progress';
-    let text = `Creating codes… ${current} of ${total} sent to the API.`;
-    if (failCount > 0) text += ` (${failCount} failed so far)`;
-    status.textContent = text;
+    status.textContent = `Creating codes… ${fmtCount(current)} of ${fmtCount(total)} sent.`;
   }
 }
 
-function showAddCodesFailures(dlg, fails, { total }) {
+function couponImportSummaryText({ created, existed, failed }) {
+  return [
+    `${fmtCount(created)} created`,
+    existed ? `${fmtCount(existed)} existed (skipped)` : '',
+    `${fmtCount(failed.length)} failed`,
+  ].filter(Boolean).join(' · ');
+}
+
+function showAddCodesResult(dlg, summary) {
   const { submit, cancel, status } = getAddCodesDialogControls(dlg);
+  if (cancel instanceof HTMLButtonElement) {
+    cancel.disabled = false;
+    cancel.textContent = 'Close';
+  }
   if (submit instanceof HTMLButtonElement) {
     submit.disabled = false;
     submit.textContent = ADD_CODES_SUBMIT_LABEL;
   }
-  if (cancel instanceof HTMLButtonElement) cancel.disabled = false;
   if (!status) return;
-  const ok = total - fails.length;
   status.hidden = false;
   status.className = 'cp-add-codes-status cp-add-codes-status-error';
-  const head = ok > 0
-    ? `<p class="cp-add-codes-status-summary">Created <strong>${ok}</strong> of <strong>${total}</strong> code(s). <strong>${fails.length}</strong> failed:</p>`
-    : `<p class="cp-add-codes-status-summary"><strong>${fails.length}</strong> code(s) could not be created:</p>`;
-  const items = fails.map((f) => `<li><code>${escapeHtml(f.code)}</code>: ${escapeHtml(f.message)}</li>`).join('');
-  status.innerHTML = `${head}<ul class="cp-add-codes-status-list">${items}</ul>`;
-  markAddCodesRowErrors(dlg, fails);
+  status.innerHTML = `
+    <div class="cp-add-codes-status-head">
+      <p class="cp-add-codes-status-headline">${escapeHtml(couponImportSummaryText(summary))}</p>
+      <button type="button" class="coupons-btn" data-cp-add-codes-copy>Copy failed rows</button>
+    </div>
+    <pre class="cp-import-pre" data-cp-add-codes-failures>${escapeHtml(couponImportFailuresTsv(summary.failed))}</pre>`;
 }
 
-function resetAddCodesDialogControls(dlg) {
-  const { submit, cancel, status } = getAddCodesDialogControls(dlg);
-  if (submit instanceof HTMLButtonElement) {
-    submit.disabled = false;
-    submit.textContent = ADD_CODES_SUBMIT_LABEL;
+function resetAddCodesStatus(dlg) {
+  const { cancel, status } = getAddCodesDialogControls(dlg);
+  if (cancel instanceof HTMLButtonElement) {
+    cancel.disabled = false;
+    cancel.textContent = 'Cancel';
   }
-  if (cancel instanceof HTMLButtonElement) cancel.disabled = false;
   if (status) {
     status.hidden = true;
-    status.textContent = '';
     status.innerHTML = '';
     status.className = 'cp-add-codes-status';
   }
@@ -4579,28 +4606,64 @@ function mountAddCodesDialogStatus(dlg) {
   actions.insertBefore(status, actions.firstChild);
 }
 
+const COUPON_IMPORT_UNSUPPORTED = 'The API did not return per-code results. It may not support importing codes yet; nothing else was sent.';
+
+/**
+ * Send rows in batches: the first alone (an API without import support would create a
+ * random code instead), then the rest with bounded concurrency.
+ * @param {string} typeId
+ * @param {Array<{ line: number, code: string }>} rows
+ * @param {(done: number) => void} onProgress codes sent so far
+ */
+async function sendCouponCodeImport(typeId, rows, onProgress) {
+  const batches = planCouponCodeImport(typeId, rows);
+  const outcomes = batches.map((b) => ({ rows: b.rows }));
+  let sent = 0;
+  const send = async (i) => {
+    const resp = await couponsApiFetch('coupons/batch', {
+      method: 'POST',
+      body: JSON.stringify(batches[i].body),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!Array.isArray(data?.results) || data.results.length !== batches[i].rows.length) {
+      throw new Error(COUPON_IMPORT_UNSUPPORTED);
+    }
+    outcomes[i].results = data.results;
+    sent += batches[i].rows.length;
+    onProgress(sent);
+  };
+  try {
+    await send(0);
+  } catch (err) {
+    const error = err?.message || String(err);
+    outcomes.forEach((o) => { o.error = error; });
+    return outcomes;
+  }
+  const rest = batches.slice(1).map((_, i) => i + 1);
+  const results = await mapWithConcurrency(rest, ADD_CODES_CONCURRENCY, send);
+  results.forEach(({ item, ok, error }) => {
+    if (!ok) outcomes[item].error = error?.message || String(error);
+  });
+  return outcomes;
+}
+
 function openAddCodesDialog() {
   if (!state.selectedCouponId) return;
   const idEsc = escapeHtml(state.selectedCouponId);
-  const intro = [
-    '<p class="coupons-page-lead" style="margin-bottom:10px">Create one or more codes for ',
-    `<strong>${idEsc}</strong>. Edit the grid, paste a column from Excel `,
-    'into <strong>Code</strong> (multiple rows expand the grid), or use ',
-    '<strong>Import from spreadsheet (TSV)</strong> — one code per line works; you can also use ',
-    'tab-separated <code>Code</code>, optional <code>Expires</code>, <code>Usage limit</code>, and ',
-    '<code>Uses per customer</code>.</p>',
-  ].join('');
-  const tsvHint = '<p class="coupons-field-hint" style="margin-top:8px">Paste one code per line '
-    + '(from a single spreadsheet column), or tab-separated columns: '
-    + '<strong>Code</strong> (required); optional <strong>Expires</strong> (US Eastern time); '
-    + '<strong>Total use limit</strong>; <strong>Uses per customer</strong>. '
-    + 'A header row whose first cell is <code>Code</code> is skipped.</p>';
+  const intro = `<p class="coupons-page-lead" style="margin-bottom:10px">Create codes for <strong>${idEsc}</strong>: `
+    + 'type them in the grid, or paste or choose a spreadsheet under '
+    + '<strong>Import from spreadsheet</strong>. Existing codes are skipped, never changed.</p>';
+  const tsvHint = '<p class="coupons-field-hint" style="margin-top:8px">One code per line, or columns '
+    + 'separated by tabs or commas: <strong>Code</strong> first, then any of <strong>Expires</strong> '
+    + '(US Eastern; a date alone means the end of that day), <strong>Total use limit</strong> and '
+    + '<strong>Uses per customer</strong>. Without a header row, dates are read as the expiry and '
+    + 'numbers as the total use limit, then uses per customer. Empty cells mean no expiry or unlimited.</p>';
   const inner = `${intro}
-    <div class="cp-add-codes-lines-header">
-      <h3 class="cp-add-codes-lines-title">Codes to create</h3>
-      <button type="button" class="coupons-btn" data-cp-add-code-row-add>Add row</button>
-    </div>
-    <div class="cp-add-codes-lines-wrap">
+    <div class="cp-add-codes-lines-wrap" data-cp-add-codes-grid-section>
+      <div class="cp-add-codes-lines-header">
+        <h3 class="cp-add-codes-lines-title">Codes to create</h3>
+        <button type="button" class="coupons-btn" data-cp-add-code-row-add>Add row</button>
+      </div>
       <div class="cp-add-codes-lines-scroll">
         <table class="coupons-data-table cp-add-codes-grid" aria-label="Codes to create">
           <thead>
@@ -4616,58 +4679,58 @@ function openAddCodesDialog() {
           <tbody id="cp-add-codes-tbody">${couponAddCodesRowHtml({})}</tbody>
         </table>
       </div>
-      <details class="cp-add-codes-tsv-import">
-        <summary>Import from spreadsheet (TSV)</summary>
-        ${tsvHint}
-        <textarea id="cp-add-codes-tsv-paste" class="cp-add-codes-tsv-textarea" rows="7" spellcheck="false" placeholder="SAVE20&#10;SAVE21&#10;or: SAVE22&#9;2026-12-31T12:00&#9;100&#9;1"></textarea>
-        <div class="cp-add-codes-tsv-actions">
-          <button type="button" class="coupons-btn coupons-btn-primary" data-cp-add-codes-tsv-replace>Replace rows from paste</button>
-          <button type="button" class="coupons-btn" data-cp-add-codes-tsv-append>Append rows from paste</button>
-          <button type="button" class="coupons-btn" data-cp-add-codes-tsv-clear>Clear box</button>
-        </div>
-      </details>
-    </div>`;
+    </div>
+    <details class="cp-add-codes-tsv-import">
+      <summary>Import from spreadsheet</summary>
+      ${tsvHint}
+      <textarea id="cp-add-codes-tsv-paste" class="cp-add-codes-tsv-textarea" rows="7" spellcheck="false" placeholder="SAVE20&#10;SAVE21&#10;or: SAVE22&#9;12/31/2026&#9;1"></textarea>
+      <div class="cp-add-codes-tsv-actions">
+        <label class="coupons-btn cp-add-codes-file">Choose file…<input type="file" accept=".tsv,.csv,.txt,text/plain,text/csv,text/tab-separated-values" data-cp-add-codes-file hidden /></label>
+        <button type="button" class="coupons-btn" data-cp-add-codes-tsv-clear>Clear</button>
+      </div>
+      <div class="cp-import-preview" data-cp-import-preview hidden></div>
+    </details>`;
   openDialog(
     'Add new codes...',
     inner,
     async (dlg) => {
-      const bodies = readCouponCodeBodiesFromAddGrid(dlg);
-      if (!bodies.length) throw new Error('Add at least one code in the grid.');
-      resetAddCodesDialogControls(dlg);
-      const fails = [];
-      const total = bodies.length;
-      setAddCodesProgress(dlg, { current: 0, total, failCount: 0 });
-      /* eslint-disable no-await-in-loop -- serial POSTs are gentler on the API */
-      for (let bi = 0; bi < bodies.length; bi += 1) {
-        const body = bodies[bi];
+      const typeId = state.selectedCouponId;
+      const parsed = addCodesImportState(dlg);
+      if (parsed?.blocking.length) throw new Error(parsed.blocking[0]);
+      const rows = parsed ? parsed.rows : readCouponCodeRowsFromAddGrid(dlg);
+      if (!rows.length) throw new Error('Add at least one code.');
+      resetAddCodesStatus(dlg);
+      setAddCodesProgress(dlg, { current: 0, total: rows.length });
+      const outcomes = await sendCouponCodeImport(typeId, rows, (sent) => {
+        setAddCodesProgress(dlg, { current: sent, total: rows.length });
+      });
+      const summary = summarizeCouponCodeImport(typeId, outcomes, parsed?.problems);
+      if (summary.created || summary.existed) {
         try {
-          await couponsApiFetch('coupons', {
-            method: 'POST',
-            body: JSON.stringify(body),
-          });
+          await fetchCodesForCoupon();
+          afterCodesRefresh();
         } catch (err) {
-          fails.push({ code: body.code, message: err?.message || String(err) });
+          console.warn('[commerce-admin/coupons] codes refresh failed', err?.message || err);
         }
-        setAddCodesProgress(dlg, { current: bi + 1, total, failCount: fails.length });
       }
-      /* eslint-enable no-await-in-loop */
-      if (fails.length === total) {
-        showAddCodesFailures(dlg, fails, { total });
-        const samp = fails.slice(0, 3).map((f) => `${f.code}: ${f.message}`).join('; ');
-        throw new Error(`No codes were created (${fails.length}). ${samp}${fails.length > 3 ? '...' : ''}`);
+      if (!summary.failed.length) {
+        showToast(couponImportSummaryText(summary), 'success');
+        return undefined;
       }
-      if (fails.length) {
-        await fetchCodesForCoupon();
-        afterCodesRefresh();
-        showAddCodesFailures(dlg, fails, { total });
-        console.warn('[commerce-admin/coupons] create codes partial failure', fails);
-        showToast(`Created ${total - fails.length} of ${total} code(s). See errors below.`, 'error');
-        return { keepOpen: true };
+      console.warn('[commerce-admin/coupons] create codes partial failure', summary.failed.slice(0, 20));
+      if (parsed) {
+        const ta = dlg.querySelector('#cp-add-codes-tsv-paste');
+        if (ta) ta.value = '';
+        renderAddCodesImportPreview(dlg, null);
+        syncAddCodesSubmit(dlg, null);
+        const grid = dlg.querySelector('[data-cp-add-codes-grid-section]');
+        if (grid instanceof HTMLElement) grid.hidden = false;
+      } else {
+        markAddCodesRowErrors(dlg, summary.failed);
       }
-      await fetchCodesForCoupon();
-      afterCodesRefresh();
-      showToast(`Created ${total} code(s)`, 'success');
-      return undefined;
+      showAddCodesResult(dlg, summary);
+      showToast(couponImportSummaryText(summary), 'error');
+      return { keepOpen: true };
     },
     async (dlg) => {
       wireAddCodesDialog(dlg);
@@ -4807,7 +4870,7 @@ function openBatchDialog() {
      <div class="coupons-form-grid">
        <div class="coupons-field">
          <label for="cp-b-count">How many codes</label>
-         <input type="number" id="cp-b-count" min="1" max="10000" value="50" required />
+         <input type="number" id="cp-b-count" min="1" max="500" value="50" required />
        </div>
        <div class="coupons-field">
          <label for="cp-b-prefix">Prefix</label>
@@ -4840,7 +4903,7 @@ function openBatchDialog() {
     async (dlg) => {
       const count = Number(dlg.querySelector('#cp-b-count')?.value);
       const prefix = dlg.querySelector('#cp-b-prefix')?.value?.trim();
-      if (!Number.isFinite(count) || count < 1) throw new Error('Count must be at least 1');
+      if (!Number.isFinite(count) || count < 1 || count > 500) throw new Error('Count must be between 1 and 500');
       if (!prefix) throw new Error('Prefix is required');
       const body = {
         typeId: state.selectedCouponId,
