@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   couponImportFailuresTsv,
   couponImportSettings,
+  couponImportZeroLimit,
+  decodeCouponImportFile,
   parseCouponCodeImport,
   parseCouponExpiryCell,
   parseCouponIntCell,
@@ -75,6 +77,52 @@ test('comma-separated files work too, with quoted cells', () => {
   assert.deepEqual(fields(parsed), ['code', 'expiresAt', 'usageLimit']);
   assert.equal(parsed.rows[0].expiresAt, '2027-01-01T04:59:59Z');
   assert.equal(parsed.rows[1].usageLimit, 4);
+});
+
+test('quoted cells may contain the delimiter and escaped quotes', () => {
+  const parsed = parseCouponCodeImport('A,"1,000",2\n"B" , "2,500" ,\n"C""D",1,1');
+  assert.deepEqual(fields(parsed), ['code', 'usageLimit', 'usesPerCustomer']);
+  assert.deepEqual(parsed.rows, [
+    {
+      line: 1, code: 'A', usageLimit: 1000, usesPerCustomer: 2,
+    },
+    { line: 2, code: 'B', usageLimit: 2500 },
+  ]);
+  assert.equal(parsed.problems[0].code, 'C"D');
+  assert.deepEqual(parseCouponCodeImport('"X\tY"\t5').rows, []);
+});
+
+test('decodeCouponImportFile reads UTF-16 with a BOM and UTF-8', () => {
+  const utf16le = (text) => {
+    const bytes = [0xFF, 0xFE];
+    [...text].forEach((ch) => bytes.push(ch.charCodeAt(0) & 0xFF, ch.charCodeAt(0) >> 8));
+    return new Uint8Array(bytes).buffer;
+  };
+  const utf16be = (text) => {
+    const bytes = [0xFE, 0xFF];
+    [...text].forEach((ch) => bytes.push(ch.charCodeAt(0) >> 8, ch.charCodeAt(0) & 0xFF));
+    return new Uint8Array(bytes).buffer;
+  };
+  assert.equal(decodeCouponImportFile(utf16le('Code\tLimit\r\nA\t1')), 'Code\tLimit\r\nA\t1');
+  assert.equal(decodeCouponImportFile(utf16be('A\t1')), 'A\t1');
+  assert.equal(decodeCouponImportFile(new TextEncoder().encode('\uFEFFA\t1').buffer), 'A\t1');
+  assert.equal(decodeCouponImportFile(new TextEncoder().encode('Ä,1').buffer), 'Ä,1');
+  assert.deepEqual(parseCouponCodeImport(decodeCouponImportFile(utf16le('A\t5'))).rows, [{ line: 1, code: 'A', usageLimit: 5 }]);
+});
+
+test('a limit of 0 skips the row', () => {
+  const parsed = parseCouponCodeImport('A\t0\t1\nB\t2\t0\nC\t3\t1');
+  assert.deepEqual(parsed.rows.map((r) => r.code), ['C']);
+  assert.match(parsed.problems[0].message, /Total use limit of 0 would make the code unusable/);
+  assert.match(parsed.problems[1].message, /Uses per customer of 0/);
+  assert.deepEqual(parseCouponCodeImport('A\t0\nB\t0').blocking, ['No valid codes to import.']);
+  assert.equal(couponImportZeroLimit({ usageLimit: 1 }), '');
+});
+
+test('"uses" headers are not read as a limit', () => {
+  const parsed = parseCouponCodeImport('Code\tUses\tTotal uses\nA\t0\t0');
+  assert.deepEqual(fields(parsed), ['code', null, null]);
+  assert.deepEqual(parsed.rows, [{ line: 2, code: 'A' }]);
 });
 
 test('a column mixing dates and numbers blocks the import', () => {
@@ -202,19 +250,36 @@ test('summarizeCouponCodeImport counts created, existing and failed rows', () =>
   ]);
 });
 
-test('couponImportFailuresTsv has a header row and stays one row per failure', () => {
+test('couponImportFailuresTsv has a header row, the settings and one row per failure', () => {
   assert.equal(
-    couponImportFailuresTsv([{ line: 3, code: 'A', message: 'bad\tthing\nhere' }]),
-    'Code\tError\tLine\nA\tbad thing here\t3',
+    couponImportFailuresTsv([
+      { line: 3, code: 'A', message: 'bad\tthing\nhere' },
+      {
+        line: 4, code: 'B', message: 'x', values: { expiresAt: '2027-01-01T04:59:59Z', usesPerCustomer: '1' },
+      },
+    ]),
+    'Code\tExpires\tUsage limit\tUses per customer\tError\tLine\nA\t\t\t\tbad thing here\t3\nB\t2027-01-01T04:59:59Z\t\t1\tx\t4',
   );
 });
 
-test('failed rows pasted back in import with the unknown columns ignored', () => {
-  const tsv = couponImportFailuresTsv([{ line: 3, code: 'A', message: 'write failed' }]);
-  const parsed = parseCouponCodeImport(tsv);
-  assert.equal(parsed.header, true);
-  assert.deepEqual(parsed.rows.map((r) => r.code), ['A']);
-  assert.deepEqual(parsed.blocking, []);
+test('failed rows pasted back keep their settings', () => {
+  const parsed = parseCouponCodeImport('C1\t12/31/2026\t5\t1\nC2\t7/4/2026 3:00 PM\t\t2');
+  const [batch] = planCouponCodeImport('t', parsed.rows);
+  const summary = summarizeCouponCodeImport('t', [{ rows: batch.rows, error: 'timeout' }]);
+  const again = parseCouponCodeImport(couponImportFailuresTsv(summary.failed));
+  assert.equal(again.header, true);
+  assert.deepEqual(again.blocking, []);
+  assert.deepEqual(
+    again.rows.map(({ line, ...r }) => r),
+    parsed.rows.map(({ line, ...r }) => r),
+  );
+});
+
+test('skipped rows pasted back keep their cells so they can be fixed', () => {
+  const parsed = parseCouponCodeImport('Code\tExpires\tLimit\nbad code\t12/31/2026\t5\nOK\tsoon\t5');
+  const tsv = couponImportFailuresTsv(summarizeCouponCodeImport('t', [], parsed.problems).failed);
+  assert.match(tsv, /\nBAD CODE\t12\/31\/2026\t5\t\tinvalid code[^\n]*\t2\n/);
+  assert.match(tsv, /\nOK\tsoon\t5\t\tExpires: not a date\t3$/);
 });
 
 test('40,000 rows parse quickly', () => {

@@ -2078,6 +2078,11 @@ tr.coupons-code-row:hover {
   margin: 0 0 8px;
 }
 
+.cp-import-note {
+  margin: 0 0 8px;
+  color: #6d4c00;
+}
+
 .cp-import-blocking {
   margin: 0 0 8px;
   padding: 8px 10px;

@@ -23,6 +23,8 @@ import {
   COUPON_IMPORT_FIELD_LABELS,
   couponImportFailuresTsv,
   couponImportSettings,
+  couponImportZeroLimit,
+  decodeCouponImportFile,
   formatCouponImportValue,
   parseCouponCodeImport,
   planCouponCodeImport,
@@ -4436,8 +4438,13 @@ function renderAddCodesImportPreview(dlg, parsed) {
         <tbody>${sample}</tbody>
       </table>`
     : '';
+  const typed = readCouponCodeRowsFromAddGrid(dlg).length;
+  const typedHtml = typed
+    ? `<p class="cp-import-note">${fmtCount(typed)} code${typed === 1 ? '' : 's'} typed in the grid ${typed === 1 ? 'is' : 'are'} not sent while this box has text. Clear it to use the grid.</p>`
+    : '';
   box.innerHTML = `
     <p class="cp-import-summary">${headParts.join(' · ')}</p>
+    ${typedHtml}
     ${blockingHtml}
     <table class="coupons-data-table cp-import-table" aria-label="Columns">
       <thead><tr><th scope="col">Column</th><th scope="col">Read as</th><th scope="col">Values</th></tr></thead>
@@ -4495,7 +4502,7 @@ function wireAddCodesDialog(dlg) {
   file?.addEventListener('change', async () => {
     const f = file.files?.[0];
     if (!f || !ta) return;
-    ta.value = await f.text();
+    ta.value = decodeCouponImportFile(await f.arrayBuffer());
     file.value = '';
     refreshAddCodesImport(dlg);
   });
@@ -4607,6 +4614,7 @@ function mountAddCodesDialogStatus(dlg) {
 }
 
 const COUPON_IMPORT_UNSUPPORTED = 'The API did not return per-code results. It may not support importing codes yet; nothing else was sent.';
+const COUPON_IMPORT_BAD_RESPONSE = 'The API returned an unexpected response for this batch.';
 
 /**
  * Send rows in batches: the first alone (an API without import support would create a
@@ -4618,15 +4626,17 @@ const COUPON_IMPORT_UNSUPPORTED = 'The API did not return per-code results. It m
 async function sendCouponCodeImport(typeId, rows, onProgress) {
   const batches = planCouponCodeImport(typeId, rows);
   const outcomes = batches.map((b) => ({ rows: b.rows }));
+  if (!batches.length) return outcomes;
   let sent = 0;
   const send = async (i) => {
+    const badResponse = i === 0 ? COUPON_IMPORT_UNSUPPORTED : COUPON_IMPORT_BAD_RESPONSE;
     const resp = await couponsApiFetch('coupons/batch', {
       method: 'POST',
       body: JSON.stringify(batches[i].body),
     });
     const data = await resp.json().catch(() => null);
     if (!Array.isArray(data?.results) || data.results.length !== batches[i].rows.length) {
-      throw new Error(COUPON_IMPORT_UNSUPPORTED);
+      throw new Error(badResponse);
     }
     outcomes[i].results = data.results;
     sent += batches[i].rows.length;
@@ -4697,14 +4707,27 @@ function openAddCodesDialog() {
       const typeId = state.selectedCouponId;
       const parsed = addCodesImportState(dlg);
       if (parsed?.blocking.length) throw new Error(parsed.blocking[0]);
-      const rows = parsed ? parsed.rows : readCouponCodeRowsFromAddGrid(dlg);
-      if (!rows.length) throw new Error('Add at least one code.');
+      const gridRows = parsed ? [] : readCouponCodeRowsFromAddGrid(dlg);
+      const gridProblems = gridRows
+        .map((r) => ({
+          line: r.line,
+          code: r.code,
+          message: couponImportZeroLimit(r),
+          values: Object.fromEntries(['expiresAt', 'usageLimit', 'usesPerCustomer']
+            .filter((f) => r[f] !== undefined).map((f) => [f, String(r[f])])),
+        }))
+        .filter((p) => p.message);
+      const rows = parsed
+        ? parsed.rows
+        : gridRows.filter((r) => !couponImportZeroLimit(r));
+      const problems = parsed ? parsed.problems : gridProblems;
+      if (!rows.length && !problems.length) throw new Error('Add at least one code.');
       resetAddCodesStatus(dlg);
       setAddCodesProgress(dlg, { current: 0, total: rows.length });
       const outcomes = await sendCouponCodeImport(typeId, rows, (sent) => {
         setAddCodesProgress(dlg, { current: sent, total: rows.length });
       });
-      const summary = summarizeCouponCodeImport(typeId, outcomes, parsed?.problems);
+      const summary = summarizeCouponCodeImport(typeId, outcomes, problems);
       if (summary.created || summary.existed) {
         try {
           await fetchCodesForCoupon();

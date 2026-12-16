@@ -26,7 +26,8 @@ const COUPON = {
 
 /**
  * @param {import('@playwright/test').Page} page
- * @param {{ existing?: Record<string, string>, legacyBatch?: boolean }} [options]
+ * @param {{ existing?: Record<string, string>, legacyBatch?: boolean, badBatchAfter?: number }}
+ *   [options]
  *   existing: code → owning type id
  */
 async function setup(page, options = {}) {
@@ -63,6 +64,10 @@ async function setup(page, options = {}) {
     if (path === 'coupons/batch' && method === 'POST') {
       const body = JSON.parse(req.postData() || '{}');
       batches.push(body);
+      if (options.badBatchAfter !== undefined && batches.length > options.badBatchAfter) {
+        await route.fulfill({ json: { results: [] } });
+        return;
+      }
       if (options.legacyBatch) {
         await route.fulfill({ status: 201, json: { count: 1, codes: ['CODE-ABCD1234'] } });
         return;
@@ -162,14 +167,16 @@ test('failures stay open with copyable rows and the box is cleared', async ({ pa
   await submit(dialog).click();
   const status = dialog.locator('[data-cp-add-codes-status]');
   await expect(status).toContainText('2 created · 2 failed');
-  await expect(status.locator('[data-cp-add-codes-failures]')).toHaveText(
-    'Code\tError\tLine\nTAKEN\talready exists in coupon us-2026-other\t2\nBAD CODE\tinvalid code (letters, digits, - and _ only; max 64)\t3',
-  );
+  await expect(status.locator('[data-cp-add-codes-failures]')).toHaveText([
+    'Code\tExpires\tUsage limit\tUses per customer\tError\tLine',
+    'TAKEN\t\t\t\talready exists in coupon us-2026-other\t2',
+    'BAD CODE\t\t\t\tinvalid code (letters, digits, - and _ only; max 64)\t3',
+  ].join('\n'));
   await expect(dialog.locator('#cp-add-codes-tsv-paste')).toHaveValue('');
   await expect(dialog.locator('[data-cp-cancel]')).toHaveText('Close');
   await status.locator('[data-cp-add-codes-copy]').click();
   await expect(page.locator('.commerce-admin-toast')).toHaveText('Copied failed rows');
-  expect(await page.evaluate(() => window.copiedText)).toContain('TAKEN\talready exists');
+  expect(await page.evaluate(() => window.copiedText)).toContain('TAKEN\t\t\t\talready exists');
   await dialog.locator('[data-cp-cancel]').click();
   await expect(dialog).toHaveCount(0);
 });
@@ -223,6 +230,43 @@ test('the grid sends its rows with the batch API and marks failed rows', async (
     typeId: TYPE_ID,
     items: [{ code: 'GRID1', usageLimit: 3 }, { code: 'TAKEN' }],
   }]);
+});
+
+test('a failed batch lists its rows with their settings', async ({ page }) => {
+  await setup(page, { existing: { TAKEN: 'us-2026-other' } });
+  const dialog = await openAddCodes(page);
+  await dialog.locator('#cp-add-codes-tsv-paste').fill('ok1\t12/31/2026\t5\ntaken\t12/31/2026\t5');
+  await submit(dialog).click();
+  await expect(dialog.locator('[data-cp-add-codes-failures]')).toContainText(
+    'TAKEN\t2027-01-01T04:59:59Z\t5\t\talready exists in coupon us-2026-other\t2',
+  );
+});
+
+test('the grid skips a limit of 0 and the preview warns about typed grid rows', async ({ page }) => {
+  const { batches } = await setup(page);
+  const dialog = await openAddCodes(page);
+  await dialog.locator('[data-cp-add-code-val]').first().fill('zero');
+  await dialog.locator('[data-cp-add-code-limit]').first().fill('0');
+  await dialog.locator('#cp-add-codes-tsv-paste').fill('P1');
+  await expect(preview(dialog).locator('.cp-import-note')).toContainText('1 code typed in the grid is not sent');
+  await dialog.locator('#cp-add-codes-tsv-paste').fill('');
+  await expect(submit(dialog)).toHaveText('Create codes');
+  await submit(dialog).click();
+  await expect(dialog.locator('[data-cp-add-codes-status]')).toContainText('0 created · 1 failed');
+  await expect(dialog.locator('[data-cp-add-codes-failures]')).toContainText('ZERO\t\t0\t\tTotal use limit of 0');
+  expect(batches).toHaveLength(0);
+});
+
+test('a later batch with a bad response is reported on its own rows', async ({ page }) => {
+  const { batches } = await setup(page, { badBatchAfter: 1 });
+  const dialog = await openAddCodes(page);
+  await dialog.locator('#cp-add-codes-tsv-paste').fill(Array.from({ length: 1500 }, (_, i) => `C${i}`).join('\n'));
+  await submit(dialog).click();
+  await expect(dialog.locator('[data-cp-add-codes-status]')).toContainText('1,000 created · 500 failed');
+  const failures = dialog.locator('[data-cp-add-codes-failures]');
+  await expect(failures).toContainText('unexpected response for this batch');
+  await expect(failures).not.toContainText('nothing else was sent');
+  expect(batches).toHaveLength(2);
 });
 
 test('a multi-line paste into the grid opens it in the spreadsheet import', async ({ page }) => {

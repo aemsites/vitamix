@@ -29,7 +29,16 @@ export const COUPON_CODE_RE = /^[A-Z0-9_-]{1,64}$/;
  * }} CouponImportRow
  */
 
-/** @typedef {{ line: number, code: string, message: string }} CouponImportProblem */
+/**
+ * Settings as cell text (failed rows keep them so a retry keeps them too).
+ * @typedef {{ expiresAt?: string, usageLimit?: string, usesPerCustomer?: string }}
+ *   CouponImportValues
+ */
+
+/**
+ * @typedef {{ line: number, code: string, message: string, values?: CouponImportValues }}
+ *   CouponImportProblem
+ */
 
 export const COUPON_IMPORT_FIELD_LABELS = {
   code: 'Code',
@@ -41,7 +50,7 @@ export const COUPON_IMPORT_FIELD_LABELS = {
 const HEADER_NAMES = {
   code: ['code', 'codes', 'coupon', 'couponcode', 'couponcodes'],
   expiresAt: ['expires', 'expiry', 'expiration', 'expiresat', 'expirydate', 'expirationdate', 'expiresdate', 'enddate', 'validuntil', 'expireset'],
-  usageLimit: ['usagelimit', 'uselimit', 'totaluselimit', 'totalusagelimit', 'totallimit', 'limit', 'uses', 'totaluses', 'maxuses'],
+  usageLimit: ['usagelimit', 'uselimit', 'totaluselimit', 'totalusagelimit', 'totallimit', 'limit', 'maxuses'],
   usesPerCustomer: ['usespercustomer', 'percustomer', 'usespercustomerlimit', 'customerlimit', 'limitpercustomer', 'usescustomer'],
 };
 
@@ -122,16 +131,50 @@ export function parseCouponIntCell(raw) {
   return /^\d+$/.test(s) ? Number(s) : null;
 }
 
+/** Split one line; a cell in double quotes may contain the delimiter (`"1,000"`). */
+function splitLine(line, delimiter) {
+  const cells = [];
+  let i = 0;
+  while (i <= line.length) {
+    while (line[i] === ' ') i += 1;
+    let cell = '';
+    if (line[i] === '"') {
+      i += 1;
+      while (i < line.length && !(line[i] === '"' && line[i + 1] !== '"')) {
+        cell += line[i];
+        i += line[i] === '"' ? 2 : 1;
+      }
+      i += 1;
+      const end = line.indexOf(delimiter, i);
+      i = end === -1 ? line.length + 1 : end + 1;
+    } else {
+      const end = line.indexOf(delimiter, i);
+      cell = end === -1 ? line.slice(i) : line.slice(i, end);
+      i = end === -1 ? line.length + 1 : end + 1;
+    }
+    cells.push(cell.trim());
+  }
+  return cells;
+}
+
 function splitRows(text) {
   const lines = String(text ?? '').replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
   const delimiter = lines.some((l) => l.includes('\t')) ? '\t' : ',';
-  const unquote = (c) => {
-    const t = c.trim();
-    return t.length >= 2 && t.startsWith('"') && t.endsWith('"') ? t.slice(1, -1).replace(/""/g, '"').trim() : t;
-  };
   return lines
-    .map((l, i) => ({ line: i + 1, cells: l.split(delimiter).map(unquote) }))
+    .map((l, i) => ({ line: i + 1, cells: splitLine(l, delimiter) }))
     .filter((r) => r.cells.some((c) => c !== ''));
+}
+
+/**
+ * File bytes → text: UTF-16 with a byte order mark (Excel "Unicode Text"), else UTF-8.
+ * @param {ArrayBuffer} buffer
+ */
+export function decodeCouponImportFile(buffer) {
+  const b = new Uint8Array(buffer);
+  let encoding = 'utf-8';
+  if (b[0] === 0xFF && b[1] === 0xFE) encoding = 'utf-16le';
+  else if (b[0] === 0xFE && b[1] === 0xFF) encoding = 'utf-16be';
+  return new TextDecoder(encoding).decode(b);
 }
 
 function classify(values) {
@@ -169,7 +212,7 @@ export function parseCouponCodeImport(text) {
   const isValue = (c) => parseCouponExpiryCell(c) !== null || parseCouponIntCell(c) !== null;
   const header = headerField(first) === 'code' && !rest.some((c) => c && isValue(c));
   const dataRows = header ? table.slice(1) : table;
-  const width = Math.max(...table.map((r) => r.cells.length));
+  const width = table.reduce((w, r) => Math.max(w, r.cells.length), 0);
   const colValues = (i) => dataRows.map((r) => r.cells[i] ?? '');
 
   /** @type {CouponImportColumn[]} */
@@ -219,7 +262,15 @@ export function parseCouponCodeImport(text) {
   const seen = new Map();
   dataRows.forEach(({ line, cells }) => {
     const code = String(cells[0] ?? '').trim().toUpperCase();
-    const problem = (message) => problems.push({ line, code, message });
+    /** @type {CouponImportValues} */
+    const values = {};
+    columns.forEach((col) => {
+      const cell = String(cells[col.index] ?? '').trim();
+      if (cell && col.field && col.field !== 'code') values[col.field] = cell;
+    });
+    const problem = (message) => problems.push({
+      line, code, message, values,
+    });
     if (!code) {
       problem('missing code');
       return;
@@ -244,6 +295,8 @@ export function parseCouponCodeImport(text) {
         else row[col.field] = n;
       }
     });
+    const zero = couponImportZeroLimit(row);
+    if (zero) errors.push(zero);
     if (errors.length) {
       problem(errors.join('; '));
       return;
@@ -262,6 +315,25 @@ export function parseCouponCodeImport(text) {
 }
 
 const SETTING_FIELDS = /** @type {const} */ (['expiresAt', 'usageLimit', 'usesPerCustomer']);
+
+/**
+ * A limit of 0 makes a code unusable.
+ * @param {{ usageLimit?: number | null, usesPerCustomer?: number | null }} row
+ * @returns {string} the problem, or '' when fine
+ */
+export function couponImportZeroLimit(row) {
+  const zero = ['usageLimit', 'usesPerCustomer'].filter((f) => row[f] === 0);
+  return zero.length
+    ? `${zero.map((f) => COUPON_IMPORT_FIELD_LABELS[f]).join(' and ')} of 0 would make the code unusable (leave empty for unlimited)`
+    : '';
+}
+
+/** @param {CouponImportRow} row @returns {CouponImportValues} */
+function rowValues(row) {
+  return Object.fromEntries(SETTING_FIELDS
+    .filter((f) => row[f] !== undefined)
+    .map((f) => [f, String(row[f])]));
+}
 
 /**
  * How each setting varies across rows: one shared value (undefined = none) or several.
@@ -323,16 +395,19 @@ export function summarizeCouponCodeImport(typeId, batches, problems = []) {
   batches.forEach(({ rows, results, error }) => {
     rows.forEach((row, i) => {
       const r = results?.[i];
+      const fail = (message) => failed.push({
+        line: row.line, code: row.code, message, values: rowValues(row),
+      });
       if (!r) {
-        failed.push({ line: row.line, code: row.code, message: error || 'no result' });
+        fail(error || 'no result');
       } else if (r.status === 201) {
         created += 1;
       } else if (r.status === 409 && r.typeId === typeId) {
         existed += 1;
       } else if (r.status === 409) {
-        failed.push({ line: row.line, code: row.code, message: r.typeId ? `already exists in coupon ${r.typeId}` : 'already exists' });
+        fail(r.typeId ? `already exists in coupon ${r.typeId}` : 'already exists');
       } else {
-        failed.push({ line: row.line, code: row.code, message: r.message || `error ${r.status}` });
+        fail(r.message || `error ${r.status}`);
       }
     });
   });
@@ -341,12 +416,20 @@ export function summarizeCouponCodeImport(typeId, batches, problems = []) {
 }
 
 /**
- * Failed rows as TSV with a header row, to paste back into a spreadsheet.
+ * Failed rows as TSV with a header row and their settings, to fix and paste back in.
  * @param {CouponImportProblem[]} failed
  */
 export function couponImportFailuresTsv(failed) {
   const clean = (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ');
-  return ['Code\tError\tLine', ...failed.map((f) => `${clean(f.code)}\t${clean(f.message)}\t${f.line}`)].join('\n');
+  const head = 'Code\tExpires\tUsage limit\tUses per customer\tError\tLine';
+  return [head, ...failed.map((f) => [
+    f.code,
+    f.values?.expiresAt,
+    f.values?.usageLimit,
+    f.values?.usesPerCustomer,
+    f.message,
+    f.line,
+  ].map(clean).join('\t'))].join('\n');
 }
 
 /** @param {CouponImportField} field */
