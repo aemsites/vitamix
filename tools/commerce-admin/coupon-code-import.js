@@ -448,3 +448,21 @@ export function couponCodesCsv(codes) {
   const cell = (c) => (/[",\r\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c);
   return `${['Code', ...codes.map((c) => cell(String(c)))].join('\n')}\n`;
 }
+
+/** The API generates at most this many codes per `POST …/coupons/batch`. */
+export const COUPON_GENERATE_BATCH_SIZE = 500;
+export const COUPON_GENERATE_MAX = 50000;
+
+/**
+ * Split a requested code count into per-request counts.
+ * @param {number} count
+ * @param {number} [size]
+ * @returns {number[]}
+ */
+export function planCouponCodeGeneration(count, size = COUPON_GENERATE_BATCH_SIZE) {
+  const total = Math.floor(Number(count));
+  if (!Number.isFinite(total) || total < 1) return [];
+  const counts = [];
+  for (let left = total; left > 0; left -= size) counts.push(Math.min(size, left));
+  return counts;
+}

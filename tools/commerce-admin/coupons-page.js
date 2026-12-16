@@ -19,6 +19,7 @@ import {
 } from './commerce-otp-api.js';
 import waitForCommerceAuthReady from './commerce-wait-auth-ready.js';
 import {
+  COUPON_GENERATE_MAX,
   COUPON_IMPORT_BATCH_SIZE,
   COUPON_IMPORT_FIELD_LABELS,
   couponImportFailuresTsv,
@@ -28,6 +29,7 @@ import {
   decodeCouponImportFile,
   formatCouponImportValue,
   parseCouponCodeImport,
+  planCouponCodeGeneration,
   planCouponCodeImport,
   summarizeCouponCodeImport,
 } from './coupon-code-import.js';
@@ -4985,22 +4987,31 @@ async function openEditCodeDialog(raw) {
   );
 }
 
+const GENERATED_CODES_SHOWN = 1000;
+const GENERATE_SUBMIT_LABEL = 'Generate codes';
+
 /**
  * Lists generated codes so they can be copied or saved.
  * @param {string} typeId
  * @param {string[]} codes
+ * @param {string} [warning] shown when some batches failed
  */
-function openGeneratedCodesDialog(typeId, codes) {
-  const n = codes.length.toLocaleString('en-US');
+function openGeneratedCodesDialog(typeId, codes, warning = '') {
+  const n = fmtCount(codes.length);
+  const plural = codes.length === 1 ? '' : 's';
+  const truncated = codes.length > GENERATED_CODES_SHOWN;
+  const shown = truncated ? codes.slice(0, GENERATED_CODES_SHOWN) : codes;
   const inner = `
-    <p class="coupons-page-lead">Created <strong>${n}</strong> code${codes.length === 1 ? '' : 's'} for <strong>${escapeHtml(typeId)}</strong>. Copy them or download them as a CSV file.</p>
+    <p class="coupons-page-lead">Created <strong>${n}</strong> code${plural} for <strong>${escapeHtml(typeId)}</strong>. Copy them or download them as a CSV file.</p>
+    ${warning ? `<p class="cp-add-codes-status cp-add-codes-status-error" data-cp-generated-warning>${escapeHtml(warning)}</p>` : ''}
     <div class="cp-generated-codes-actions">
       <button type="button" class="coupons-btn" data-cp-generated-copy>Copy codes</button>
       <button type="button" class="coupons-btn" data-cp-generated-download>Download CSV</button>
     </div>
-    <pre class="cp-import-pre cp-generated-codes" data-cp-generated-codes>${escapeHtml(codes.join('\n'))}</pre>`;
+    ${truncated ? `<p class="coupons-field-hint" data-cp-generated-truncated>Showing the first ${fmtCount(GENERATED_CODES_SHOWN)} of ${n} codes. Copy and Download CSV include all ${n}.</p>` : ''}
+    <pre class="cp-import-pre cp-generated-codes" data-cp-generated-codes>${escapeHtml(shown.join('\n'))}</pre>`;
   openDialog(
-    `Generated ${n} code${codes.length === 1 ? '' : 's'}`,
+    `Generated ${n} code${plural}`,
     inner,
     async () => undefined,
     (dlg) => {
@@ -5009,9 +5020,9 @@ function openGeneratedCodesDialog(typeId, codes) {
       dlg.querySelector('[data-cp-generated-copy]')?.addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(codes.join('\n'));
-          showToast(`Copied ${n} code${codes.length === 1 ? '' : 's'}`, 'success');
+          showToast(`Copied ${n} code${plural}`, 'success');
         } catch {
-          showToast('Copy failed; select the codes and copy them instead', 'error');
+          showToast('Copy failed; download the CSV instead', 'error');
         }
       });
       dlg.querySelector('[data-cp-generated-download]')?.addEventListener('click', () => {
@@ -5024,6 +5035,81 @@ function openGeneratedCodesDialog(typeId, codes) {
   );
 }
 
+/** @returns {string} why the count can't be generated, or '' */
+function batchCountError(raw) {
+  const count = Number(raw);
+  if (String(raw ?? '').trim() === '' || !Number.isInteger(count) || count < 1 || count > COUPON_GENERATE_MAX) {
+    return `Count must be a whole number between 1 and ${fmtCount(COUPON_GENERATE_MAX)}`;
+  }
+  return '';
+}
+
+/**
+ * Generate codes in API-sized batches: the first alone (so a bad request fails once),
+ * then the rest with bounded concurrency, stopping after the first failure.
+ * @param {object} body batch request without `count`
+ * @param {number} count
+ * @param {(done: number) => void} onProgress codes generated so far
+ * @returns {Promise<{ codes: string[], error: string }>}
+ */
+async function generateCouponCodes(body, count, onProgress) {
+  const counts = planCouponCodeGeneration(count);
+  const perBatch = counts.map(() => []);
+  let done = 0;
+  let error = '';
+  const send = async (i) => {
+    if (error) return;
+    const resp = await couponsApiFetch('coupons/batch', {
+      method: 'POST',
+      body: JSON.stringify({ ...body, count: counts[i] }),
+    });
+    const data = await resp.json().catch(() => null);
+    const codes = Array.isArray(data?.codes) ? data.codes.map(String) : [];
+    perBatch[i] = codes;
+    done += codes.length;
+    onProgress(done);
+    if (codes.length < counts[i]) {
+      throw new Error(`The API returned ${fmtCount(codes.length)} of ${fmtCount(counts[i])} codes for a batch.`);
+    }
+  };
+  const run = (items) => mapWithConcurrency(items, ADD_CODES_CONCURRENCY, async (i) => {
+    try {
+      await send(i);
+    } catch (err) {
+      error ||= err?.message || String(err);
+    }
+  });
+  await run([0]);
+  if (!error) await run(counts.slice(1).map((_, i) => i + 1));
+  return { codes: perBatch.flat(), error };
+}
+
+function syncBatchSubmit(dlg) {
+  const submit = dlg.querySelector('[data-cp-submit]');
+  const hint = dlg.querySelector('[data-cp-b-count-error]');
+  const msg = batchCountError(dlg.querySelector('#cp-b-count')?.value);
+  if (submit instanceof HTMLButtonElement && !dlg.hasAttribute('data-cp-generating')) submit.disabled = Boolean(msg);
+  if (hint instanceof HTMLElement) {
+    hint.hidden = !msg;
+    hint.textContent = msg;
+  }
+}
+
+function setBatchGenerating(dlg, progress) {
+  const submit = dlg.querySelector('[data-cp-submit]');
+  const cancel = dlg.querySelector('[data-cp-cancel]');
+  if (progress) dlg.setAttribute('data-cp-generating', '');
+  else dlg.removeAttribute('data-cp-generating');
+  if (cancel instanceof HTMLButtonElement) cancel.disabled = Boolean(progress);
+  if (submit instanceof HTMLButtonElement) {
+    submit.disabled = Boolean(progress);
+    submit.textContent = progress
+      ? `Generating… (${fmtCount(progress.done)}/${fmtCount(progress.total)})`
+      : GENERATE_SUBMIT_LABEL;
+  }
+  if (!progress) syncBatchSubmit(dlg);
+}
+
 function openBatchDialog() {
   if (!state.selectedCouponId) return;
   openDialog(
@@ -5032,7 +5118,8 @@ function openBatchDialog() {
      <div class="coupons-form-grid">
        <div class="coupons-field">
          <label for="cp-b-count">How many codes</label>
-         <input type="number" id="cp-b-count" min="1" max="500" value="50" required />
+         <input type="number" id="cp-b-count" min="1" max="${COUPON_GENERATE_MAX}" step="1" value="50" required />
+         <p class="coupons-field-hint" data-cp-b-count-error hidden></p>
        </div>
        <div class="coupons-field">
          <label for="cp-b-prefix">Prefix</label>
@@ -5063,13 +5150,14 @@ function openBatchDialog() {
        </div>
      </div>`,
     async (dlg) => {
-      const count = Number(dlg.querySelector('#cp-b-count')?.value);
+      const rawCount = dlg.querySelector('#cp-b-count')?.value;
       const prefix = dlg.querySelector('#cp-b-prefix')?.value?.trim();
-      if (!Number.isFinite(count) || count < 1 || count > 500) throw new Error('Count must be between 1 and 500');
+      const countError = batchCountError(rawCount);
+      if (countError) throw new Error(countError);
       if (!prefix) throw new Error('Prefix is required');
+      const count = Number(rawCount);
       const body = {
         typeId: state.selectedCouponId,
-        count: Math.floor(count),
         prefix,
       };
       const expLocal = dlg.querySelector('#cp-b-exp')?.value;
@@ -5087,20 +5175,30 @@ function openBatchDialog() {
         if (!Number.isFinite(dv)) throw new Error('Override value required when override is checked');
         body.discountOverride = { discountType: dt, discountValue: dv };
       }
-      const resp = await couponsApiFetch('coupons/batch', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-      const data = await resp.json().catch(() => null);
-      const codes = Array.isArray(data?.codes) ? data.codes.map(String) : [];
+      setBatchGenerating(dlg, { done: 0, total: count });
+      let result;
+      try {
+        result = await generateCouponCodes(body, count, (done) => {
+          setBatchGenerating(dlg, { done, total: count });
+        });
+      } finally {
+        setBatchGenerating(dlg, null);
+      }
+      const { codes, error } = result;
+      if (!codes.length) throw new Error(error || 'No codes were generated');
       try {
         await fetchCodesForCoupon();
         afterCodesRefresh();
       } catch (err) {
         console.warn('[commerce-admin/coupons] codes refresh failed', err?.message || err);
       }
-      if (codes.length) openGeneratedCodesDialog(body.typeId, codes);
-      else showToast('Batch created', 'success');
+      let warning = '';
+      if (error) {
+        console.warn('[commerce-admin/coupons] generate codes stopped early', error);
+        warning = `Generated ${fmtCount(codes.length)} of ${fmtCount(count)} requested codes, then stopped: ${error}`;
+        showToast(warning, 'error');
+      }
+      openGeneratedCodesDialog(body.typeId, codes, warning);
     },
     (dlg) => {
       const cb = dlg.querySelector('#cp-b-override');
@@ -5113,9 +5211,11 @@ function openBatchDialog() {
       };
       cb?.addEventListener('change', sync);
       sync();
+      dlg.querySelector('#cp-b-count')?.addEventListener('input', () => syncBatchSubmit(dlg));
+      syncBatchSubmit(dlg);
     },
     'coupons-dialog-wide',
-    'Generate codes',
+    GENERATE_SUBMIT_LABEL,
   );
 }
 

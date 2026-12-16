@@ -26,13 +26,15 @@ const COUPON = {
 
 /**
  * @param {import('@playwright/test').Page} page
- * @param {{ codes?: string[], pageSize?: number, repeatCursor?: boolean, pageDelayMs?: number }}
- *   [options] stored codes of the type; repeatCursor always returns the first page's cursor
+ * @param {{ codes?: string[], pageSize?: number, repeatCursor?: boolean, pageDelayMs?: number,
+ *   failBatch?: number }} [options] stored codes of the type; repeatCursor always returns the
+ *   first page's cursor; failBatch is the 1-based batch request that fails
  */
 async function setup(page, options = {}) {
   const codes = [...(options.codes || [])];
   const pageSize = options.pageSize || 1000;
   const calls = [];
+  let batchRequests = 0;
   await page.addInitScript((token) => {
     const s = JSON.stringify({ token, email: 'admin@example.com', roles: ['admin'] });
     localStorage.setItem('pbus-auth-aemsites-vitamix-prod', s);
@@ -67,7 +69,14 @@ async function setup(page, options = {}) {
     calls.push({ method, path, query: Object.fromEntries(target.searchParams) });
     if (path === 'coupons/batch' && method === 'POST') {
       const body = JSON.parse(req.postData() || '{}');
-      const created = Array.from({ length: body.count }, (_, i) => `${body.prefix.toUpperCase()}-GEN${String(i).padStart(4, '0')}`);
+      calls[calls.length - 1].body = body;
+      batchRequests += 1;
+      if (batchRequests === options.failBatch) {
+        await route.fulfill({ status: 500, json: { message: 'boom' } });
+        return;
+      }
+      const start = codes.length;
+      const created = Array.from({ length: Math.min(body.count, 500) }, (_, i) => `${body.prefix.toUpperCase()}-GEN${String(start + i).padStart(5, '0')}`);
       codes.push(...created);
       await route.fulfill({ status: 201, json: { count: created.length, codes: created } });
       return;
@@ -123,19 +132,19 @@ test('generate batch lists the new codes to copy or download', async ({ page }) 
   await expect(form).toHaveCount(0);
 
   const result = subDialog(page, 'Generated 3 codes');
-  await expect(result.locator('[data-cp-generated-codes]')).toHaveText('AFF-GEN0000\nAFF-GEN0001\nAFF-GEN0002');
+  await expect(result.locator('[data-cp-generated-codes]')).toHaveText('AFF-GEN00000\nAFF-GEN00001\nAFF-GEN00002');
   await expect(result.locator('[data-cp-cancel]')).toBeHidden();
 
   await result.locator('[data-cp-generated-copy]').click();
   await expect(page.locator('.commerce-admin-toast')).toHaveText('Copied 3 codes');
-  expect(await page.evaluate(() => window.copiedText)).toBe('AFF-GEN0000\nAFF-GEN0001\nAFF-GEN0002');
+  expect(await page.evaluate(() => window.copiedText)).toBe('AFF-GEN00000\nAFF-GEN00001\nAFF-GEN00002');
 
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     result.locator('[data-cp-generated-download]').click(),
   ]);
   expect(download.suggestedFilename()).toMatch(/^coupon-codes-us-2026-acme-\d{4}-\d{2}-\d{2}-prod\.csv$/);
-  expect(await readFile(await download.path(), 'utf8')).toBe('Code\nAFF-GEN0000\nAFF-GEN0001\nAFF-GEN0002\n');
+  expect(await readFile(await download.path(), 'utf8')).toBe('Code\nAFF-GEN00000\nAFF-GEN00001\nAFF-GEN00002\n');
 
   await result.locator('[data-cp-submit]').click();
   await expect(result).toHaveCount(0);
@@ -156,16 +165,91 @@ test('a single generated code reads in the singular', async ({ page }) => {
   await expect(page.locator('.commerce-admin-toast')).toHaveText('Copied 1 code');
 });
 
-test('generate batch is limited to 500 codes', async ({ page }) => {
+test('generate batch splits large counts into requests of 500 and lists every code', async ({ page }) => {
   const { calls } = await setup(page);
   await page.goto(PAGE);
   await page.locator('[data-cp-batch]').first().click();
   const form = subDialog(page, 'Generate batch of codes');
-  await form.locator('#cp-b-count').fill('501');
-  await form.locator('#cp-b-prefix').fill('aff');
+  await form.locator('#cp-b-count').fill('1200');
+  await form.locator('#cp-b-prefix').fill('big');
+  await form.locator('#cp-b-limit').fill('1');
   await form.locator('[data-cp-submit]').click();
-  await expect(page.locator('.commerce-admin-toast')).toHaveText('Count must be between 1 and 500');
+
+  const result = subDialog(page, 'Generated 1,200 codes');
+  await expect(result.locator('.coupons-page-lead')).toContainText('Created 1,200 codes for');
+  const batches = calls.filter((c) => c.path === 'coupons/batch');
+  expect(batches.map((c) => c.body.count)).toEqual([500, 500, 200]);
+  expect(batches.every((c) => c.body.prefix === 'big' && c.body.usageLimit === 1 && c.body.typeId === TYPE_ID)).toBe(true);
+  const all = Array.from({ length: 1200 }, (_, i) => `BIG-GEN${String(i).padStart(5, '0')}`);
+
+  await expect(result.locator('[data-cp-generated-truncated]')).toHaveText('Showing the first 1,000 of 1,200 codes. Copy and Download CSV include all 1,200.');
+  const shown = (await result.locator('[data-cp-generated-codes]').textContent()).split('\n');
+  expect(shown).toHaveLength(1000);
+
+  await result.locator('[data-cp-generated-copy]').click();
+  await expect(page.locator('.commerce-admin-toast')).toHaveText('Copied 1,200 codes');
+  expect((await page.evaluate(() => window.copiedText)).split('\n').sort()).toEqual(all);
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    result.locator('[data-cp-generated-download]').click(),
+  ]);
+  const csv = (await readFile(await download.path(), 'utf8')).trim().split('\n');
+  expect(csv[0]).toBe('Code');
+  expect(csv.slice(1).sort()).toEqual(all);
+});
+
+test('generate is disabled above 50,000 codes', async ({ page }) => {
+  const { calls } = await setup(page);
+  await page.goto(PAGE);
+  await page.locator('[data-cp-batch]').first().click();
+  const form = subDialog(page, 'Generate batch of codes');
+  const submit = form.locator('[data-cp-submit]');
+  await form.locator('#cp-b-prefix').fill('aff');
+  await expect(submit).toBeEnabled();
+  await form.locator('#cp-b-count').fill('50001');
+  await expect(submit).toBeDisabled();
+  await expect(form.locator('[data-cp-b-count-error]')).toHaveText('Count must be a whole number between 1 and 50,000');
+  await form.locator('#cp-b-count').fill('0');
+  await expect(submit).toBeDisabled();
+  await form.locator('#cp-b-count').fill('50000');
+  await expect(submit).toBeEnabled();
+  await expect(form.locator('[data-cp-b-count-error]')).toBeHidden();
   expect(calls.filter((c) => c.path === 'coupons/batch')).toHaveLength(0);
+});
+
+test('a failed batch stops generating and still lists the codes created', async ({ page }) => {
+  const { calls } = await setup(page, { failBatch: 3 });
+  await page.goto(PAGE);
+  await page.locator('[data-cp-batch]').first().click();
+  const form = subDialog(page, 'Generate batch of codes');
+  await form.locator('#cp-b-count').fill('5000');
+  await form.locator('#cp-b-prefix').fill('part');
+  await form.locator('[data-cp-submit]').click();
+
+  const result = subDialog(page, /^Generated [0-9,]+ codes$/);
+  await expect(result.locator('[data-cp-generated-warning]')).toContainText('of 5,000 requested codes, then stopped');
+  const batches = calls.filter((c) => c.path === 'coupons/batch');
+  expect(batches.length).toBeLessThan(10);
+  const created = (batches.length - 1) * 500;
+  await expect(result.locator('.coupons-page-lead')).toContainText(`Created ${created.toLocaleString('en-US')} codes`);
+  await result.locator('[data-cp-generated-copy]').click();
+  expect((await page.evaluate(() => window.copiedText)).split('\n')).toHaveLength(created);
+});
+
+test('a failed first batch keeps the form open', async ({ page }) => {
+  const { calls } = await setup(page, { failBatch: 1 });
+  await page.goto(PAGE);
+  await page.locator('[data-cp-batch]').first().click();
+  const form = subDialog(page, 'Generate batch of codes');
+  await form.locator('#cp-b-count').fill('2000');
+  await form.locator('#cp-b-prefix').fill('x');
+  await form.locator('[data-cp-submit]').click();
+  await expect(page.locator('.commerce-admin-toast')).toContainText('boom');
+  await expect(form).toHaveCount(1);
+  await expect(form.locator('[data-cp-submit]')).toHaveText('Generate codes');
+  await expect(form.locator('[data-cp-submit]')).toBeEnabled();
+  expect(calls.filter((c) => c.path === 'coupons/batch')).toHaveLength(1);
 });
 
 test('export all pages through every code and saves a CSV', async ({ page }) => {
