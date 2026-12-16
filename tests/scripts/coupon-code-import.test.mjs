@@ -305,7 +305,7 @@ test('planCouponCodeGeneration splits counts into API-sized batches', () => {
   assert.deepEqual(planCouponCodeGeneration(1), [1]);
   assert.deepEqual(planCouponCodeGeneration(500), [500]);
   assert.deepEqual(planCouponCodeGeneration(1200), [500, 500, 200]);
-  assert.equal(planCouponCodeGeneration(50000).length, 100);
+  assert.equal(planCouponCodeGeneration(10000).length, 20);
   assert.deepEqual(planCouponCodeGeneration(0), []);
   assert.deepEqual(planCouponCodeGeneration('x'), []);
   assert.deepEqual(planCouponCodeGeneration(7, 3), [3, 3, 1]);

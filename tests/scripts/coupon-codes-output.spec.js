@@ -199,7 +199,7 @@ test('generate batch splits large counts into requests of 500 and lists every co
   expect(csv.slice(1).sort()).toEqual(all);
 });
 
-test('generate is disabled above 50,000 codes', async ({ page }) => {
+test('generate is disabled above 10,000 codes', async ({ page }) => {
   const { calls } = await setup(page);
   await page.goto(PAGE);
   await page.locator('[data-cp-batch]').first().click();
@@ -207,12 +207,12 @@ test('generate is disabled above 50,000 codes', async ({ page }) => {
   const submit = form.locator('[data-cp-submit]');
   await form.locator('#cp-b-prefix').fill('aff');
   await expect(submit).toBeEnabled();
-  await form.locator('#cp-b-count').fill('50001');
+  await form.locator('#cp-b-count').fill('10001');
   await expect(submit).toBeDisabled();
-  await expect(form.locator('[data-cp-b-count-error]')).toHaveText('Count must be a whole number between 1 and 50,000');
+  await expect(form.locator('[data-cp-b-count-error]')).toHaveText('Count must be a whole number between 1 and 10,000');
   await form.locator('#cp-b-count').fill('0');
   await expect(submit).toBeDisabled();
-  await form.locator('#cp-b-count').fill('50000');
+  await form.locator('#cp-b-count').fill('10000');
   await expect(submit).toBeEnabled();
   await expect(form.locator('[data-cp-b-count-error]')).toBeHidden();
   expect(calls.filter((c) => c.path === 'coupons/batch')).toHaveLength(0);

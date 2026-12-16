@@ -451,7 +451,7 @@ export function couponCodesCsv(codes) {
 
 /** The API generates at most this many codes per `POST …/coupons/batch`. */
 export const COUPON_GENERATE_BATCH_SIZE = 500;
-export const COUPON_GENERATE_MAX = 50000;
+export const COUPON_GENERATE_MAX = 10000;
 
 /**
  * Split a requested code count into per-request counts.
