@@ -2458,14 +2458,20 @@ async function loadDelayed() {
       'data-georegions': '{"region":"US","cbid":"e9652803-d7e7-491b-a318-632a8f288b5b"}',
     });
     window.addEventListener('CookiebotOnDialogDisplay', () => {
-      const { userCountry } = window.Cookiebot;
-      if (userCountry && userCountry.startsWith('US-')) {
-        if (!window.Cookiebot.forceDialog) {
-          document.body.classList.add('hide-consent-banner-for-us');
-        } else {
-          document.body.classList.remove('hide-consent-banner-for-us');
-        }
-      }
+      const { userCountry, forceDialog } = window.Cookiebot;
+      const country = (userCountry || '').toLowerCase();
+    
+      // Display the consent banner in California, Florida, and Pennsylvania.
+      const bannerEnabledStates = ['us-06', 'us-12', 'us-42'];
+    
+      const shouldHideBanner = country.startsWith('us-')
+        && !bannerEnabledStates.includes(country)
+        && !forceDialog;
+    
+      document.body.classList.toggle(
+        'hide-consent-banner-for-us',
+        shouldHideBanner,
+      );
     });
     if (params.get('martech') === 'on') {
       // eslint-disable-next-line import/no-cycle -- consent bundle loads after main scripts
