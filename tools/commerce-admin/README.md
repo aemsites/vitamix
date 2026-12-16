@@ -79,6 +79,38 @@ requests bypass browser caching and include fresh `_code` / `_codes` query param
 to bypass proxy and upstream caches.
 These edits affect the individual code, not its parent coupon program's rules.
 
+## Adding and importing coupon codes
+
+**Add new codes…** creates codes for the selected coupon with `POST coupons/batch` and an
+`items` list (up to 1,000 codes per request, two requests at a time). Type codes in the grid,
+or paste or choose a file under **Import from spreadsheet**; a multi-line paste into the grid
+moves there too. Existing codes are never changed.
+
+- **Columns:** the code comes first. With a header row (first cell `Code`), columns are matched
+  by name (`Expires`, `Usage limit` / `Total use limit`, `Uses per customer`) and other columns
+  are ignored. Without one, a column of dates is the expiry, the first column of whole numbers
+  the total use limit and the second uses per customer. A column that is neither blocks the
+  import. Tabs or commas separate columns; a cell in double quotes may contain one
+  (`"1,000"`). Files may be UTF-8 or UTF-16 with a byte order mark (Excel "Unicode Text").
+- **Limits** of `0` would make a code unusable, so those rows are skipped; leave the cell
+  empty for unlimited.
+- **Dates** are `YYYY-MM-DD` or `M/D/YYYY`, optionally with a time (`14:30`, `2:30 PM`), read
+  as US Eastern; a date alone is 11:59:59 PM that day. ISO values with an offset are kept.
+- **Preview** before sending: the number of codes, how each column was read, the settings shared
+  by all codes, skipped rows (invalid or duplicate codes, bad cells, zero limits) and the first
+  10 codes. Codes typed in the grid are not sent while the box has text; the preview says so.
+- **Requests:** settings shared by every code of a request are sent once, the rest per code.
+  The first request goes alone; if the API does not return per-code results, nothing else is
+  sent.
+- **Result:** `x created · z existed (skipped) · y failed`. Codes already in this coupon count
+  as existed, so re-running a file is safe. Failed rows (including skipped ones) are listed as
+  TSV (`Code`, `Expires`, `Usage limit`, `Uses per customer`, `Error`, `Line`) with **Copy failed
+  rows**. Sent rows keep their settings (expiry as UTC ISO), skipped rows their original cells,
+  so the rows can be fixed and pasted back in with the same settings; `Error` and `Line` are
+  ignored.
+
+**Generate batch** creates up to 500 random codes per request.
+
 ## Coupon groups
 
 A coupon program can carry free-form `groups` labels (case-sensitive). Promotions
