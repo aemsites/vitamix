@@ -45,7 +45,8 @@ main > .section > div.alert-banners-wrapper {
 .alert-banners-date,
 .alert-banners-content,
 .alert-banners-color,
-.alert-banners-priority {
+.alert-banners-priority,
+.alert-banners-length {
   display: inline-block;
   margin-right: 12px;
 }
@@ -60,6 +61,11 @@ main > .section > div.alert-banners-wrapper {
   display: inline-block;
   padding: 0.25em 1em;
   color: var(--color-white);
+}
+
+.alert-banners-length-over {
+  font-weight: 700;
+  text-decoration: underline;
 }
 
 .alert-banners-selected {
