@@ -6,6 +6,7 @@ import {
   formatShortDateTime,
   formatDuration,
   createTimeline,
+  ALERT_BANNER_MAX_CHARS,
 } from '../../scripts/scripts.js';
 
 /**
@@ -44,6 +45,17 @@ function createParsedBanners(banners, selectedBanners = [], date = new Date()) {
     priority.className = 'alert-banners-priority';
     priority.textContent = `Priority: ${banner.priority ?? 'Not set'}`;
     row.append(priority);
+
+    // flag messages too long to sit side by side on desktop
+    const chars = banner.content.textContent.trim().replace(/\s+/g, ' ').length;
+    const length = document.createElement('div');
+    length.className = 'alert-banners-length';
+    length.textContent = `${chars}/${ALERT_BANNER_MAX_CHARS} characters`;
+    if (chars > ALERT_BANNER_MAX_CHARS) {
+      length.classList.add('alert-banners-length-over');
+      length.textContent += ' (too long)';
+    }
+    row.append(length);
   });
   return list;
 }
