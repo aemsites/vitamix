@@ -335,55 +335,73 @@ main .nav-banner {
   transition: background-color 180ms ease, color 180ms ease;
 }
 
-main .nav-banner-carousel {
+/* multiple banners: static list, no rotation */
+main .nav-banner-multi {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
+  gap: var(--spacing-60) var(--spacing-100);
 }
 
-main .nav-banner-content {
-  flex: 1;
-  min-width: 0;
+main .nav-banner-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-60) var(--spacing-100);
+  margin: 0.75em 0;
+  padding: 0;
+  list-style: none;
 }
 
-main .nav-banner-content > :first-child {
+main .nav-banner-item > :first-child {
   margin-top: 0;
 }
 
-main .nav-banner-content > :last-child {
+main .nav-banner-item > :last-child {
   margin-bottom: 0;
 }
 
-main .nav-banner button {
-  display: grid;
-  place-items: center;
-  flex: 0 0 44px;
-  width: 44px;
-  height: 44px;
+/* mobile: show first message only until expanded */
+main .nav-banner-multi:not(.nav-banner-expanded) .nav-banner-item:nth-child(n + 2) {
+  display: none;
+}
+
+main .nav-banner-toggle {
   margin: 0;
-  padding: 0;
+  padding: var(--spacing-20) 0;
   border: 0;
-  border-radius: 0;
   background: transparent;
   color: inherit;
+  font: inherit;
+  text-decoration: underline;
   cursor: pointer;
 }
 
-main .nav-banner button::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-top: 1px solid currentcolor;
-  border-right: 1px solid currentcolor;
-  transform: rotate(45deg);
-}
-
-main .nav-banner .nav-banner-previous::before {
-  transform: rotate(-135deg);
-}
-
-main .nav-banner button:focus-visible {
+main .nav-banner-toggle:focus-visible {
   outline: 2px solid currentcolor;
-  outline-offset: -4px;
+  outline-offset: 2px;
+}
+
+main .nav-banner-expanded {
+  flex-direction: column;
+  gap: 0;
+}
+
+main .nav-banner-expanded .nav-banner-list {
+  margin-bottom: var(--spacing-60);
+}
+
+@media (width >= 800px) {
+  /* desktop: first two side by side with a divider */
+  main .nav-banner-multi:not(.nav-banner-expanded) .nav-banner-list {
+    flex-direction: row;
+  }
+
+  main .nav-banner-multi:not(.nav-banner-expanded) .nav-banner-item:nth-child(2) {
+    display: block;
+    padding-left: var(--spacing-100);
+    border-left: 1px solid currentcolor;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
