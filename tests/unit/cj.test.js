@@ -292,6 +292,7 @@ test('an overridden conversion clears the stored click ID before publishing', as
   const cj = await freshCjModule('overridden');
   installLocation('https://www.example.com/us/en_us/order/complete?orderId=abc-123');
   captureCjevent(CJEVENT);
+  sessionStorage.setItem('cjevent', CJEVENT);
   document.cookie = 'cje=abc';
   document.cookie = 'cjevent_dc=def';
   document.cookie = 'cjevent_sc=ghi';
@@ -305,6 +306,7 @@ test('an overridden conversion clears the stored click ID before publishing', as
   assert.equal(globalThis.window.cj.order.coupon, 'CORP-1');
   assert.equal(localStorage.getItem('cjevent'), null);
   assert.equal(localStorage.getItem('cjevent_captured'), null);
+  assert.equal(sessionStorage.getItem('cjevent'), null);
   assert.equal(getCjevent(), '');
   ['cje', 'cjevent_dc', 'cjevent_sc'].forEach((name) => {
     const expired = writes.filter((w) => w.startsWith(`${name}=;`) && w.includes('expires=Thu, 01 Jan 1970'));
@@ -315,10 +317,29 @@ test('an overridden conversion clears the stored click ID before publishing', as
   });
 });
 
+test('clearing session storage does not depend on local storage', async () => {
+  const cj = await freshCjModule('session-only');
+  sessionStorage.setItem('cjevent', CJEVENT);
+  const { localStorage: local } = globalThis;
+  globalThis.localStorage = {
+    getItem() { throw new Error('blocked'); },
+    setItem() { throw new Error('blocked'); },
+    removeItem() { throw new Error('blocked'); },
+  };
+  try {
+    cj.reportCjConversion(OVERRIDDEN_CONTEXT);
+  } finally {
+    globalThis.localStorage = local;
+  }
+  assert.equal(sessionStorage.getItem('cjevent'), null);
+});
+
 test('a conversion that was not overridden keeps the click ID', async () => {
   const cj = await freshCjModule('kept');
   captureCjevent(CJEVENT);
+  sessionStorage.setItem('cjevent', CJEVENT);
   assert.equal(cj.reportCjConversion({ ...ORDER_CONTEXT, affiliateOverridden: false }), true);
   assert.equal(globalThis.window.cj.order.cjeventOrder, CJEVENT);
   assert.equal(localStorage.getItem('cjevent'), CJEVENT);
+  assert.equal(sessionStorage.getItem('cjevent'), CJEVENT);
 });

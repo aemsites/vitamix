@@ -119,14 +119,19 @@ export function getCjevent() {
 const CJEVENT_COOKIES = ['cje', 'cjevent_dc', 'cjevent_sc'];
 
 /**
- * Removes the stored click ID: the localStorage entries and the readable cookies on
- * this host and its parent domains.
+ * Removes the stored click ID: the localStorage and sessionStorage entries and the
+ * readable cookies on this host and its parent domains.
  * @returns {void}
  */
 function clearCjevent() {
   try {
     localStorage.removeItem(CJEVENT_KEY);
     localStorage.removeItem(CJEVENT_TS_KEY);
+  } catch {
+    // Storage unavailable.
+  }
+  try {
+    sessionStorage.removeItem(CJEVENT_KEY);
   } catch {
     // Storage unavailable.
   }
