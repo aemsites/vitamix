@@ -9,7 +9,9 @@ import {
   resolveConfirmationOrder,
 } from '../../blocks/order-complete/order-complete.js';
 import resolvePaymentFailureMessage from '../../scripts/payment-failure.js';
-import { clearAffiliateCode, setAffiliateCode } from '../../scripts/commerce/coupon-state.js';
+import {
+  clearAffiliateCode, getAffiliateCode, setAffiliateCode, setManualCoupon, updateAffiliateStatus,
+} from '../../scripts/commerce/coupon-state.js';
 
 beforeEach(() => {
   globalThis.__resetTestState();
@@ -95,6 +97,18 @@ describe('isAffiliateOverridden', () => {
   test('does not flag an order carrying the affiliate code', () => {
     setAffiliateCode('AFFIL-1');
     assert.equal(isAffiliateOverridden({ custom: { affiliateCode: 'AFFIL-1' } }), false);
+  });
+
+  test('flags the order even when a pricing response on this page overrode the code', () => {
+    setAffiliateCode('AFFIL-1');
+    setManualCoupon('CORP-1');
+    updateAffiliateStatus([
+      { code: 'CORP-1', status: 'applied' },
+      { code: 'AFFIL-1', status: 'rejected_invalid' },
+    ]);
+    assert.equal(getAffiliateCode(), '');
+    assert.equal(isAffiliateOverridden({ couponCodes: ['CORP-1'] }), true);
+    clearAffiliateCode();
   });
 
   test('does not flag an order without a recorded affiliate code', () => {

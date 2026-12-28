@@ -1,6 +1,6 @@
 import { getConfig, formatPrice } from '../../scripts/commerce-config.js';
 import { getOrder } from '../../scripts/commerce-api.js';
-import { clearAffiliateCode, clearCoupons, getAffiliateCode } from '../../scripts/commerce/coupon-state.js';
+import { clearAffiliateCode, clearCoupons } from '../../scripts/commerce/coupon-state.js';
 import { logOperation, getCheckoutId, clearCheckoutId } from '../../scripts/operations-log.js';
 import { getLocaleAndLanguage } from '../../scripts/scripts.js';
 import resolvePaymentFailureMessage from '../../scripts/payment-failure.js';
@@ -44,7 +44,14 @@ export function clearCheckoutCouponState() {
  * @returns {boolean}
  */
 export function isAffiliateOverridden(order) {
-  return !!getAffiliateCode() && !order?.custom?.affiliateCode;
+  let recorded = '';
+  try {
+    // Read storage directly: the in-memory override must not hide the recorded code here.
+    recorded = sessionStorage.getItem('checkout_affiliate_code') || '';
+  } catch {
+    // Storage unavailable.
+  }
+  return !!recorded && !order?.custom?.affiliateCode;
 }
 
 /**

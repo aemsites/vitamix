@@ -9,7 +9,7 @@ import { getLocaleAndLanguage, hasSimulatedDate, loggedFetch } from './scripts.j
 import { logApiError, logNetworkError } from './operations-log.js';
 import { apiFetch } from './api-fetch.js';
 import {
-  getAffiliateCode, normalizeCouponCode, updateAffiliateStatus,
+  getAffiliateCode, getCouponRequestFields, normalizeCouponCode, updateAffiliateStatus,
 } from './commerce/coupon-state.js';
 import { applyPriceCorrection } from './commerce/price-correction.js';
 
@@ -343,7 +343,8 @@ function isUnauthorizedFreeItem(err) {
  * triggers one more server check and one retry. Lines discounted by a catalog
  * promotion are repriced in the cart and in `orderBody.items`, then previewed
  * again so the estimate token matches the cart. The final preview's coupon
- * statuses update the affiliate attribution state.
+ * statuses update the affiliate attribution state while the body's coupon
+ * fields still match the current ones.
  *
  * @param {Object} orderBody - Full order body including customer, shipping, items,
  *   and shippingMethod.id
@@ -361,7 +362,12 @@ export async function previewOrder(orderBody) {
     preview = await sendPreview(orderBody);
   }
   const result = syncPromotionPrices(preview, orderBody) ? await sendPreview(orderBody) : preview;
-  updateAffiliateStatus(result?.couponStatus);
+  // A preview for coupons the shopper has since changed must not decide attribution.
+  const fields = getCouponRequestFields();
+  if (JSON.stringify([orderBody?.couponCode, orderBody?.couponSource])
+    === JSON.stringify([fields.couponCode, fields.couponSource])) {
+    updateAffiliateStatus(result?.couponStatus);
+  }
   return result;
 }
 

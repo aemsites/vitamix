@@ -252,6 +252,35 @@ test('previewOrder statuses update the override for express checkout', async () 
   assert.equal(getAffiliateCode(), 'AFFIL-1');
 });
 
+test('a stale preview for changed coupons does not change the override', async () => {
+  setAffiliateCode('AFFIL-1');
+  setManualCoupon('CORP-1');
+  const staleBody = { items: [], ...getCouponRequestFields() };
+  let release;
+  globalThis.__setFetchMock((url, init) => new Promise((resolve) => {
+    release = () => resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        estimateToken: 'stale',
+        couponStatus: [
+          { code: 'CORP-1', status: 'applied' },
+          { code: 'AFFIL-1', status: 'rejected_invalid' },
+        ],
+      }),
+      headers: { get: () => null },
+    });
+    requests.push({ url, body: JSON.parse(init.body) });
+  }));
+  const pending = previewOrder(staleBody);
+  await new Promise((resolve) => { setImmediate(resolve); });
+  removeCoupon('CORP-1');
+  updateAffiliateStatus([{ code: 'AFFIL-1', status: 'applied' }]);
+  release();
+  await pending;
+  assert.equal(getAffiliateCode(), 'AFFIL-1');
+});
+
 test('single-code validation does not change the override', async () => {
   setAffiliateCode('AFFIL-1');
   responses['/estimate/price'] = { couponStatus: [{ code: 'CORP-1', status: 'applied' }] };
