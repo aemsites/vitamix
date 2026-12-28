@@ -82,9 +82,9 @@ async function mintRecaptcha(action, options) {
  * Makes an authenticated POST request to the Commerce API.
  * Attaches a Bearer token from localStorage if one is present, so orders
  * created while a user is logged in are associated with their account.
- * When `recaptchaAction` is provided AND no Bearer token is available,
- * mints a reCAPTCHA Enterprise token and attaches it as `X-Recaptcha-Token`.
- * Bypass if authenticated.
+ * When `recaptchaAction` is provided, mints a reCAPTCHA Enterprise token and
+ * attaches it as `X-Recaptcha-Token`, alongside the Bearer token when signed in.
+ * If minting fails, the request still goes out without the token.
  *
  * If the API rejects the request with a retryable reCAPTCHA failure, mints a
  * fresh token and sends the request once more. This is safe for every gated
@@ -102,7 +102,7 @@ async function post(path, body, recaptchaAction) {
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const useRecaptcha = Boolean(recaptchaAction) && !token;
+  const useRecaptcha = Boolean(recaptchaAction);
   let recaptcha;
   if (useRecaptcha) {
     const minted = await mintRecaptcha(recaptchaAction);
