@@ -116,15 +116,15 @@ const coupon = (amount = 30) => ({
     assert.equal(pillList.children[0].children[1].className, 'coupon-pill-remove');
   });
 
-  test(`${prefix}: excluded affiliate has no pending discount row or eligibility notice`, async () => {
+  test(`${prefix}: affiliate beside two manual codes is a third input without an eligibility notice`, async () => {
     seedCart();
     setAffiliateCode('PARTNER');
     updateAffiliateStatus([{ code: 'PARTNER', status: 'rejected_invalid' }]);
     setManualCoupon('SECOND');
     globalThis.__setFetchMock(async () => { throw new Error('Offline'); });
     const { block, discounts } = await mount();
-    assert.equal(discounts.children.length, 2);
-    assert.doesNotMatch(discounts.textContent, /PARTNER/);
+    assert.equal(discounts.children.length, 3);
+    assert.match(discounts.children[2].textContent, /PARTNER/);
     const pillList = block.querySelector('.coupon-pills');
     assert.equal(pillList.children.length, 3);
     assert.equal(pillList.children[2].children.length, 1);

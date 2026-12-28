@@ -1,6 +1,6 @@
 import { getConfig, formatPrice } from '../../scripts/commerce-config.js';
 import { getOrder } from '../../scripts/commerce-api.js';
-import { clearAffiliateCode, clearCoupons } from '../../scripts/commerce/coupon-state.js';
+import { clearAffiliateCode, clearCoupons, getAffiliateCode } from '../../scripts/commerce/coupon-state.js';
 import { logOperation, getCheckoutId, clearCheckoutId } from '../../scripts/operations-log.js';
 import { getLocaleAndLanguage } from '../../scripts/scripts.js';
 import resolvePaymentFailureMessage from '../../scripts/payment-failure.js';
@@ -34,6 +34,17 @@ export function clearCheckoutCouponState() {
   } catch {
     // Confirmation remains usable when session storage is unavailable.
   }
+}
+
+/**
+ * Whether another coupon replaced the recorded affiliate code on this order: an
+ * affiliate code was recorded, but the order was placed without it.
+ *
+ * @param {Object} order
+ * @returns {boolean}
+ */
+export function isAffiliateOverridden(order) {
+  return !!getAffiliateCode() && !order?.custom?.affiliateCode;
 }
 
 /**
@@ -476,6 +487,7 @@ export default async function decorate(block) {
     cartItems: cacheMatches ? cartItems : null,
     displayItems,
     couponCode,
+    affiliateOverridden: isAffiliateOverridden(order),
   };
   window.vitamixEdsAnalytics = window.vitamixEdsAnalytics || {};
   window.vitamixEdsAnalytics.orderConfirmedContext = analyticsContext;

@@ -141,7 +141,7 @@ test('verification stays available for a rejected affiliate and hides for a veri
     assert.equal(block.querySelector('.coupon-pills').children.length, 1);
   });
 
-  test(`${prefix}: excluded affiliate is code-only without a pending discount or notice`, async () => {
+  test(`${prefix}: affiliate beside a manual pair is code-only without a discount or notice`, async () => {
     seedCart('200.00', '');
     setCoupons([{ code: 'FIRST', source: 'manual' }, { code: 'SECOND', source: 'manual' }]);
     setAffiliateCode('PARTNER');
@@ -158,6 +158,27 @@ test('verification stays available for a rejected affiliate and hides for a veri
     assert.ok(affiliate);
     assert.equal(affiliate.children.length, 1);
     assert.equal(affiliate.textContent, 'PARTNER');
+  });
+
+  test(`${prefix}: an affiliate overridden by an applied code has no pill or notice`, async () => {
+    seedCart('200.00', 'CORP-1');
+    setAffiliateCode('AFFIL-1');
+    response = {
+      subtotal: 200,
+      discounts: [{
+        id: 'coupon:CORP-1', source: 'coupon', amount: '20.00',
+      }],
+      couponStatus: [
+        { code: 'CORP-1', status: 'applied' },
+        { code: 'AFFIL-1', status: 'rejected_invalid' },
+      ],
+    };
+    const block = await mount();
+    assert.deepEqual(requests[0].couponCode, ['CORP-1', 'AFFIL-1']);
+    const pills = block.querySelector('.coupon-pills').children;
+    assert.deepEqual(pills.map((pill) => pill.children[0].textContent), ['CORP-1']);
+    assert.doesNotMatch(block.querySelector('.coupon-status').textContent, /AFFIL-1/);
+    assert.doesNotMatch(block.querySelector(`.${prefix}-discounts`).textContent, /AFFIL-1/);
   });
 
   test(`${prefix}: editing input invalidates pending validation`, async () => {

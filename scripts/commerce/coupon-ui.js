@@ -56,11 +56,13 @@ export function renderCouponPills(container, coupons, onRemove, strings = {}) {
 export function renderCouponStatus(container, couponStatus, strings = {}) {
   if (!container) return false;
   container.innerHTML = '';
+  const otherApplied = (couponStatus || [])
+    .some((entry) => entry?.status === 'applied' && !isAffiliateCode(entry.code));
   (couponStatus || [])
     .filter((entry) => entry?.status && entry.status !== 'applied')
-    // Affiliate eligibility is reflected only by its pill.
-    .filter((entry) => !(isAffiliateCode(entry.code)
-      && ['rejected_invalid', 'rejected_not_combinable_with_promotion'].includes(entry.status)))
+    // Affiliate eligibility is reflected only by its pill, which another applied code hides.
+    .filter((entry) => !(isAffiliateCode(entry.code) && (otherApplied
+      || ['rejected_invalid', 'rejected_not_combinable_with_promotion'].includes(entry.status))))
     .forEach(({ code, status }) => {
       const message = getStatusMessage(status, strings);
       if (!message) return;

@@ -345,8 +345,8 @@ test('createOrder: preserves affiliate attribution alongside two manual coupons'
   mockFetch(200, { order: {} });
   await createOrder({ items: [], ...getCouponRequestFields(), custom: { existing: 'value' } });
   const body = JSON.parse(lastInit.body);
-  assert.deepEqual(body.couponCode, ['MANUAL-FIRST', 'MANUAL-SECOND']);
-  assert.deepEqual(body.couponSource, ['manual', 'manual']);
+  assert.deepEqual(body.couponCode, ['MANUAL-FIRST', 'MANUAL-SECOND', '06-AFFILIATE']);
+  assert.deepEqual(body.couponSource, ['manual', 'manual', 'auto']);
   assert.deepEqual(body.custom, { existing: 'value', affiliateCode: '06-AFFILIATE' });
 });
 
