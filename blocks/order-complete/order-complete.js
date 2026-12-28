@@ -37,6 +37,24 @@ export function clearCheckoutCouponState() {
 }
 
 /**
+ * Whether another coupon replaced the recorded affiliate code on this order: an
+ * affiliate code was recorded, but the order was placed without it.
+ *
+ * @param {Object} order
+ * @returns {boolean}
+ */
+export function isAffiliateOverridden(order) {
+  let recorded = '';
+  try {
+    // Read storage directly: the in-memory override must not hide the recorded code here.
+    recorded = sessionStorage.getItem('checkout_affiliate_code') || '';
+  } catch {
+    // Storage unavailable.
+  }
+  return !!recorded && !order?.custom?.affiliateCode;
+}
+
+/**
  * Returns true when cached confirmation data belongs to the order currently
  * being displayed. Cached display data (cart items, preview totals) is scoped
  * to the matching order so a stale cache from a previous order in the same tab
@@ -476,6 +494,7 @@ export default async function decorate(block) {
     cartItems: cacheMatches ? cartItems : null,
     displayItems,
     couponCode,
+    affiliateOverridden: isAffiliateOverridden(order),
   };
   window.vitamixEdsAnalytics = window.vitamixEdsAnalytics || {};
   window.vitamixEdsAnalytics.orderConfirmedContext = analyticsContext;

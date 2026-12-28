@@ -4,7 +4,8 @@
  * Called by the order-complete block once it has the confirmed order. CJ's Universal Tag
  * expects the conversion payload for every completed order — affiliate-sourced or not —
  * so this builds `window.cj.order` and ensures the tag is present to transmit it. Orders
- * with no affiliate click ID simply omit `cjeventOrder`.
+ * with no affiliate click ID simply omit `cjeventOrder`, as do orders where another coupon
+ * replaced the affiliate code (`context.affiliateOverridden`); their click ID is cleared.
  *
  * Dependency-free: the site serves unbundled source, so this adds a single request
  * alongside the block's existing imports rather than extending the chain.
@@ -112,6 +113,38 @@ export function getCjevent() {
   }
 
   return readCookie('cje') || readCookie('cjevent_dc') || readCookie('cjevent_sc');
+}
+
+/** Click-ID cookies `getCjevent` reads. */
+const CJEVENT_COOKIES = ['cje', 'cjevent_dc', 'cjevent_sc'];
+
+/**
+ * Removes the stored click ID: the localStorage and sessionStorage entries and the
+ * readable cookies on this host and its parent domains.
+ * @returns {void}
+ */
+function clearCjevent() {
+  try {
+    localStorage.removeItem(CJEVENT_KEY);
+    localStorage.removeItem(CJEVENT_TS_KEY);
+  } catch {
+    // Storage unavailable.
+  }
+  try {
+    sessionStorage.removeItem(CJEVENT_KEY);
+  } catch {
+    // Storage unavailable.
+  }
+  const labels = window.location.hostname.split('.');
+  const domains = [''];
+  for (let i = 0; i < labels.length - 1; i += 1) {
+    domains.push(`; domain=${labels.slice(i).join('.')}`);
+  }
+  CJEVENT_COOKIES.forEach((name) => {
+    domains.forEach((domain) => {
+      document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/${domain}`;
+    });
+  });
 }
 
 /**
@@ -229,7 +262,7 @@ export function buildCjOrder(context) {
   if (coupon) cjOrder.coupon = String(coupon);
 
   // Sent only when present: CJ expects the key to be absent rather than empty.
-  const cjevent = getCjevent();
+  const cjevent = context?.affiliateOverridden ? '' : getCjevent();
   if (cjevent) cjOrder.cjeventOrder = cjevent;
 
   return cjOrder;
@@ -257,6 +290,7 @@ function loadCjTag() {
  * @returns {boolean} Whether the conversion was published
  */
 export function fireCjConversion(context) {
+  if (context?.affiliateOverridden) clearCjevent();
   if (cjConversionFired) return false;
 
   const cjOrder = buildCjOrder(context);

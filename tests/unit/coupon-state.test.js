@@ -258,14 +258,17 @@ test('getAutoCoupons marks codes rejected by the last response as not applied', 
   assert.deepEqual(getAutoCoupons().map((c) => c.applied), [true, true]);
 
   updateAffiliateStatus([
-    { code: '06-AFF', status: 'rejected_not_combinable' },
-    { code: 'IDME10', status: 'applied' },
+    { code: '06-AFF', status: 'applied' },
+    { code: 'IDME10', status: 'rejected_not_combinable' },
   ]);
-  assert.deepEqual(getAutoCoupons().map((c) => [c.code, c.applied]), [['06-AFF', false], ['IDME10', true]]);
-  assert.equal(isAffiliateIneligible(), false);
+  assert.deepEqual(getAutoCoupons().map((c) => [c.code, c.applied]), [['06-AFF', true], ['IDME10', false]]);
 
-  updateAffiliateStatus([{ code: 'SAVE10', status: 'applied' }]);
-  assert.equal(getAutoCoupons().find((c) => c.code === '06-AFF').applied, false);
+  updateAffiliateStatus([
+    { code: '06-AFF', status: 'rejected_not_combinable' },
+    { code: 'IDME10', status: 'rejected_not_combinable' },
+  ]);
+  assert.deepEqual(getAutoCoupons().map((c) => [c.code, c.applied]), [['06-AFF', false], ['IDME10', false]]);
+  assert.equal(isAffiliateIneligible(), false);
 
   updateAffiliateStatus([{ code: '06-aff', status: 'applied' }]);
   assert.equal(getAutoCoupons().find((c) => c.code === '06-AFF').applied, true);
@@ -305,14 +308,15 @@ test('third manual evicts oldest manual while affiliate stays visible and attrib
   setManualCoupon('SECOND');
   setManualCoupon('THIRD');
   assert.deepEqual(getCouponRequestFields(), {
-    couponCode: ['SECOND', 'THIRD'], couponSource: ['manual', 'manual'],
+    couponCode: ['SECOND', 'THIRD', 'PARTNER'], couponSource: ['manual', 'manual', 'auto'],
   });
   assert.equal(getCoupons().some((c) => c.code === 'FIRST'), false);
   assert.equal(getAffiliateCode(), 'PARTNER');
-  assert.equal(getAutoCoupons().find((c) => c.code === 'PARTNER').applied, false);
+  assert.equal(getAutoCoupons().find((c) => c.code === 'PARTNER').applied, true);
+  assert.equal(getAutoCoupons().find((c) => c.code === 'VERIFIED').applied, false);
   removeCoupon('SECOND');
   assert.deepEqual(getCouponRequestFields(), {
-    couponCode: ['THIRD', 'VERIFIED'], couponSource: ['manual', 'auto'],
+    couponCode: ['THIRD', 'VERIFIED', 'PARTNER'], couponSource: ['manual', 'auto', 'auto'],
   });
 });
 
@@ -328,12 +332,12 @@ test('auto history is bounded, newest wins spare slots, and attribution survives
   ]);
   assert.equal(getAffiliateCode(), 'PARTNER');
   assert.deepEqual(getCouponRequestFields(), {
-    couponCode: ['MANUAL', 'LATEST'], couponSource: ['manual', 'auto'],
+    couponCode: ['MANUAL', 'LATEST', 'PARTNER'], couponSource: ['manual', 'auto', 'auto'],
   });
   assert.equal(getAutoCoupons().every((c) => c.source === 'auto'), true);
-  assert.equal(getAutoCoupons().find((c) => c.code === 'PARTNER').applied, false);
+  assert.equal(getAutoCoupons().find((c) => c.code === 'RECENT').applied, false);
   addCoupon('recent', 'auto');
-  assert.deepEqual(getCouponRequestFields().couponCode, ['MANUAL', 'recent']);
+  assert.deepEqual(getCouponRequestFields().couponCode, ['MANUAL', 'recent', 'PARTNER']);
 });
 
 test('legacy mirrors follow manual priority and newest autos as slots become free', () => {

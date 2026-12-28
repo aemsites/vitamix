@@ -259,3 +259,87 @@ test('reportCjConversion publishes a valid order context', async () => {
   assert.equal(cj.reportCjConversion(ORDER_CONTEXT), true);
   assert.equal(globalThis.window.cj.order.orderId, 'OC6849504389');
 });
+
+const OVERRIDDEN_CONTEXT = {
+  ...ORDER_CONTEXT,
+  couponCode: 'CORP-1',
+  order: { ...ORDER_CONTEXT.order, couponCodes: ['CORP-1'] },
+  affiliateOverridden: true,
+};
+
+function recordCookieWrites() {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis.document, 'cookie');
+  const writes = [];
+  Object.defineProperty(globalThis.document, 'cookie', {
+    configurable: true,
+    get: descriptor.get,
+    set(value) {
+      writes.push(value);
+      descriptor.set.call(this, value);
+    },
+  });
+  return { writes, restore: () => Object.defineProperty(globalThis.document, 'cookie', descriptor) };
+}
+
+test('buildCjOrder leaves out the click ID when the affiliate code was overridden', () => {
+  captureCjevent(CJEVENT);
+  const cjOrder = buildCjOrder(OVERRIDDEN_CONTEXT);
+  assert.equal('cjeventOrder' in cjOrder, false);
+  assert.equal(cjOrder.coupon, 'CORP-1');
+});
+
+test('an overridden conversion clears the stored click ID before publishing', async () => {
+  const cj = await freshCjModule('overridden');
+  installLocation('https://www.example.com/us/en_us/order/complete?orderId=abc-123');
+  captureCjevent(CJEVENT);
+  sessionStorage.setItem('cjevent', CJEVENT);
+  document.cookie = 'cje=abc';
+  document.cookie = 'cjevent_dc=def';
+  document.cookie = 'cjevent_sc=ghi';
+  const { writes, restore } = recordCookieWrites();
+  try {
+    assert.equal(cj.reportCjConversion(OVERRIDDEN_CONTEXT), true);
+  } finally {
+    restore();
+  }
+  assert.equal('cjeventOrder' in globalThis.window.cj.order, false);
+  assert.equal(globalThis.window.cj.order.coupon, 'CORP-1');
+  assert.equal(localStorage.getItem('cjevent'), null);
+  assert.equal(localStorage.getItem('cjevent_captured'), null);
+  assert.equal(sessionStorage.getItem('cjevent'), null);
+  assert.equal(getCjevent(), '');
+  ['cje', 'cjevent_dc', 'cjevent_sc'].forEach((name) => {
+    const expired = writes.filter((w) => w.startsWith(`${name}=;`) && w.includes('expires=Thu, 01 Jan 1970'));
+    assert.deepEqual(expired.map((w) => (w.match(/domain=([^;]+)/) || [])[1] || ''), [
+      '', 'www.example.com', 'example.com',
+    ], name);
+    assert.ok(expired.every((w) => w.includes('path=/')), name);
+  });
+});
+
+test('clearing session storage does not depend on local storage', async () => {
+  const cj = await freshCjModule('session-only');
+  sessionStorage.setItem('cjevent', CJEVENT);
+  const { localStorage: local } = globalThis;
+  globalThis.localStorage = {
+    getItem() { throw new Error('blocked'); },
+    setItem() { throw new Error('blocked'); },
+    removeItem() { throw new Error('blocked'); },
+  };
+  try {
+    cj.reportCjConversion(OVERRIDDEN_CONTEXT);
+  } finally {
+    globalThis.localStorage = local;
+  }
+  assert.equal(sessionStorage.getItem('cjevent'), null);
+});
+
+test('a conversion that was not overridden keeps the click ID', async () => {
+  const cj = await freshCjModule('kept');
+  captureCjevent(CJEVENT);
+  sessionStorage.setItem('cjevent', CJEVENT);
+  assert.equal(cj.reportCjConversion({ ...ORDER_CONTEXT, affiliateOverridden: false }), true);
+  assert.equal(globalThis.window.cj.order.cjeventOrder, CJEVENT);
+  assert.equal(localStorage.getItem('cjevent'), CJEVENT);
+  assert.equal(sessionStorage.getItem('cjevent'), CJEVENT);
+});

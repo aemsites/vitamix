@@ -81,12 +81,54 @@ function normalize(list) {
   return out.filter((entry) => autos.includes(entry) || manuals.includes(entry));
 }
 
+let affiliateIneligible = false;
+// Another submitted code applied in the last pricing response and the affiliate code didn't.
+let affiliateOverridden = false;
+// Last pricing-response status per normalized coupon code.
+const couponStatuses = new Map();
+
+function forgetStatus(code) {
+  couponStatuses.delete(normalizeCouponCode(String(code || '').trim()));
+}
+
+function readAffiliateCode() {
+  try {
+    return sessionStorage.getItem(AFFILIATE_CODE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * The affiliate coupon code to attribute the order to. Returns '' while the
+ * last pricing response applied another code and not the affiliate code; the
+ * recorded code is kept and comes back once that is no longer the case.
+ * @returns {string} The affiliate coupon code, or '' when none was recorded or it is overridden
+ */
+export function getAffiliateCode() {
+  return affiliateOverridden ? '' : readAffiliateCode();
+}
+
+/**
+ * @param {string} code
+ * @returns {boolean} Whether `code` is the recorded affiliate coupon code
+ */
+export function isAffiliateCode(code) {
+  const affiliateCode = readAffiliateCode();
+  return !!affiliateCode && !!code
+    && normalizeCouponCode(code.trim()) === normalizeCouponCode(affiliateCode);
+}
+
+// The recorded affiliate code is always submitted last, beyond the storefront slots.
 function discountCandidates(coupons) {
-  return [
-    ...coupons.filter((c) => c.source !== AUTO_COUPON_SOURCE),
+  const affiliate = coupons.find((c) => isAffiliateCode(c.code));
+  const others = coupons.filter((c) => c !== affiliate);
+  const picked = [
+    ...others.filter((c) => c.source !== AUTO_COUPON_SOURCE),
     // Newest auto codes fill spare slots; attribution survives eviction separately.
-    ...coupons.filter((c) => c.source === AUTO_COUPON_SOURCE).reverse(),
+    ...others.filter((c) => c.source === AUTO_COUPON_SOURCE).reverse(),
   ].slice(0, MAX_COUPONS);
+  return affiliate ? [...picked, affiliate] : picked;
 }
 
 // Legacy readers see the first submitted candidate, not the first stored code.
@@ -103,35 +145,6 @@ function syncLegacyScalars(list) {
   } else {
     sessionStorage.removeItem(LEGACY_SOURCE_KEY);
   }
-}
-
-let affiliateIneligible = false;
-// Last pricing-response status per normalized coupon code.
-const couponStatuses = new Map();
-
-function forgetStatus(code) {
-  couponStatuses.delete(normalizeCouponCode(String(code || '').trim()));
-}
-
-/**
- * @returns {string} The affiliate coupon code, or '' when none was recorded
- */
-export function getAffiliateCode() {
-  try {
-    return sessionStorage.getItem(AFFILIATE_CODE_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-/**
- * @param {string} code
- * @returns {boolean} Whether `code` is the recorded affiliate coupon code
- */
-export function isAffiliateCode(code) {
-  const affiliateCode = getAffiliateCode();
-  return !!affiliateCode && !!code
-    && normalizeCouponCode(code.trim()) === normalizeCouponCode(affiliateCode);
 }
 
 /**
@@ -163,7 +176,7 @@ function readStoredCoupons() {
  */
 export function getCoupons() {
   const coupons = readStoredCoupons();
-  const affiliateCode = getAffiliateCode();
+  const affiliateCode = readAffiliateCode();
   if (!affiliateCode) return coupons;
   const index = coupons.findIndex((c) => isAffiliateCode(c.code));
   if (index >= 0) {
@@ -190,7 +203,8 @@ export function setCoupons(list) {
 
 /**
  * Records the coupon code an affiliate link was landed with. It stays in the
- * session's attribution state and is sent with the order whether or not it applies.
+ * session's attribution state and is sent with the order unless another coupon
+ * applied instead of it (see `updateAffiliateStatus`).
  * @param {string} code
  */
 export function setAffiliateCode(code) {
@@ -198,15 +212,17 @@ export function setAffiliateCode(code) {
   if (trimmed) {
     const coupons = readStoredCoupons();
     sessionStorage.setItem(AFFILIATE_CODE_KEY, trimmed);
+    affiliateOverridden = false;
     setCoupons(coupons);
   }
 }
 
 /** Clears the affiliate coupon code. */
 export function clearAffiliateCode() {
-  forgetStatus(getAffiliateCode());
+  forgetStatus(readAffiliateCode());
   sessionStorage.removeItem(AFFILIATE_CODE_KEY);
   affiliateIneligible = false;
+  affiliateOverridden = false;
   syncLegacyScalars(getCoupons());
 }
 
@@ -269,10 +285,14 @@ export function getManualCoupon() {
   return getCoupons().find((c) => c.source !== AUTO_COUPON_SOURCE)?.code || '';
 }
 
-/** Returns auto coupons, including codes excluded from discount requests. */
+/**
+ * Returns auto coupons, including codes excluded from discount requests. The
+ * affiliate code is left out while another coupon overrides it.
+ */
 export function getAutoCoupons() {
   const candidates = discountCandidates(getCoupons());
-  return getCoupons().filter((c) => c.source === AUTO_COUPON_SOURCE).map((c) => ({
+  return getCoupons().filter((c) => c.source === AUTO_COUPON_SOURCE
+    && !(affiliateOverridden && isAffiliateCode(c.code))).map((c) => ({
     ...c,
     applied: candidates.some((entry) => isSameCode(entry.code, c.code))
       && !String(couponStatuses.get(normalizeCouponCode(c.code)) || '').startsWith('rejected'),
@@ -305,21 +325,27 @@ export function getCouponRequestFields() {
 }
 
 /**
- * Records whether the affiliate coupon applied, from a pricing response's
- * `couponStatus[]`. Responses without an entry for it leave the state as is.
+ * Records per-code statuses from a pricing response's `couponStatus[]`, whether
+ * the affiliate coupon applied, and whether another code overrode it (another
+ * code applied while the affiliate code was rejected or missing). Responses
+ * without `couponStatus` leave the state as is; the eligibility flag also
+ * keeps its value when the response has no entry for the affiliate code.
  * @param {Array<{code: string, status: string}>} couponStatus
  */
 export function updateAffiliateStatus(couponStatus) {
-  (couponStatus || []).forEach((e) => {
+  if (!Array.isArray(couponStatus)) return;
+  couponStatus.forEach((e) => {
     if (e?.code && typeof e.status === 'string') {
       couponStatuses.set(normalizeCouponCode(String(e.code).trim()), e.status);
     }
   });
-  const entry = (couponStatus || []).find((e) => isAffiliateCode(e?.code));
+  const entry = couponStatus.find((e) => isAffiliateCode(e?.code));
   if (entry) {
     affiliateIneligible = entry.status === 'rejected_invalid'
       || entry.status === 'rejected_not_combinable_with_promotion';
   }
+  affiliateOverridden = !!readAffiliateCode() && entry?.status !== 'applied'
+    && couponStatus.some((e) => e?.status === 'applied' && !isAffiliateCode(e.code));
 }
 
 /**
@@ -327,7 +353,7 @@ export function updateAffiliateStatus(couponStatus) {
  *   coupon as not applicable to the cart
  */
 export function isAffiliateIneligible() {
-  return affiliateIneligible && !!getAffiliateCode();
+  return affiliateIneligible && !!readAffiliateCode();
 }
 
 /**

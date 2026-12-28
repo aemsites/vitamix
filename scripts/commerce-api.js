@@ -8,7 +8,9 @@ import * as recaptchaApi from './recaptcha.js';
 import { getLocaleAndLanguage, hasSimulatedDate, loggedFetch } from './scripts.js';
 import { logApiError, logNetworkError } from './operations-log.js';
 import { apiFetch } from './api-fetch.js';
-import { getAffiliateCode, normalizeCouponCode } from './commerce/coupon-state.js';
+import {
+  getAffiliateCode, getCouponRequestFields, normalizeCouponCode, updateAffiliateStatus,
+} from './commerce/coupon-state.js';
 import { applyPriceCorrection } from './commerce/price-correction.js';
 
 /**
@@ -340,7 +342,9 @@ function isUnauthorizedFreeItem(err) {
  * lines match the cart, its gift lines are updated in place. A rejected free gift
  * triggers one more server check and one retry. Lines discounted by a catalog
  * promotion are repriced in the cart and in `orderBody.items`, then previewed
- * again so the estimate token matches the cart.
+ * again so the estimate token matches the cart. The final preview's coupon
+ * statuses update the affiliate attribution state while the body's coupon
+ * fields still match the current ones.
  *
  * @param {Object} orderBody - Full order body including customer, shipping, items,
  *   and shippingMethod.id
@@ -357,7 +361,14 @@ export async function previewOrder(orderBody) {
     if (!isUnauthorizedFreeItem(err) || !(await syncGiftLines(orderBody, true))) throw err;
     preview = await sendPreview(orderBody);
   }
-  return syncPromotionPrices(preview, orderBody) ? sendPreview(orderBody) : preview;
+  const result = syncPromotionPrices(preview, orderBody) ? await sendPreview(orderBody) : preview;
+  // A preview for coupons the shopper has since changed must not decide attribution.
+  const fields = getCouponRequestFields();
+  if (JSON.stringify([orderBody?.couponCode, orderBody?.couponSource])
+    === JSON.stringify([fields.couponCode, fields.couponSource])) {
+    updateAffiliateStatus(result?.couponStatus);
+  }
+  return result;
 }
 
 /**
@@ -371,8 +382,8 @@ export async function previewOrder(orderBody) {
  * @throws {CommerceApiError}
  */
 export async function createOrder(orderBody) {
-  // Report the affiliate coupon code on every order, whether or not the coupon
-  // was applied. Normalized so it matches the code stored on the order.
+  // Report the affiliate coupon code unless another coupon applied instead of it.
+  // Normalized so it matches the code stored on the order.
   const affiliateCode = getAffiliateCode();
   const body = affiliateCode
     ? {
