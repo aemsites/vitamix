@@ -79,12 +79,27 @@ async function mintRecaptcha(action, options) {
 }
 
 /**
+ * Error for a session that changed (sign-out, expiry, account switch) while an
+ * order was waiting to be sent.
+ * @returns {Promise<Error>}
+ */
+async function sessionChangedError() {
+  const { ORDER_REVIEW_REQUIRED } = await import('./commerce/order-details.js');
+  const message = getLocaleAndLanguage().language.startsWith('fr')
+    ? 'Votre session a changé pendant le paiement. Veuillez vérifier votre commande et réessayer.'
+    : 'Your sign-in status changed during checkout. Please review your order and try again.';
+  return Object.assign(new Error(message), { code: ORDER_REVIEW_REQUIRED, body: { message } });
+}
+
+/**
  * Makes an authenticated POST request to the Commerce API.
  * Attaches a Bearer token from localStorage if one is present, so orders
  * created while a user is logged in are associated with their account.
- * When `recaptchaAction` is provided AND no Bearer token is available,
- * mints a reCAPTCHA Enterprise token and attaches it as `X-Recaptcha-Token`.
- * Bypass if authenticated.
+ * When `recaptchaAction` is provided, mints a reCAPTCHA Enterprise token and
+ * attaches it as `X-Recaptcha-Token`, alongside the Bearer token when signed in.
+ * If minting fails, the request still goes out without the token.
+ * The session is read again before each send because minting can take seconds:
+ * an order is not sent if it changed, other requests use the current one.
  *
  * If the API rejects the request with a retryable reCAPTCHA failure, mints a
  * fresh token and sends the request once more. This is safe for every gated
@@ -96,13 +111,13 @@ async function mintRecaptcha(action, options) {
  * @param {string} [recaptchaAction] - One of RECAPTCHA_ACTIONS, or undefined to skip
  * @returns {Promise<Object>} Parsed JSON response body
  * @throws {CommerceApiError} If the response status is not 2xx
+ * @throws {Error} With code ORDER_REVIEW_REQUIRED if the session changed before an order was sent
  */
 async function post(path, body, recaptchaAction) {
   const headers = { 'Content-Type': 'application/json' };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const initialSession = getToken();
 
-  const useRecaptcha = Boolean(recaptchaAction) && !token;
+  const useRecaptcha = Boolean(recaptchaAction);
   let recaptcha;
   if (useRecaptcha) {
     const minted = await mintRecaptcha(recaptchaAction);
@@ -127,10 +142,12 @@ async function post(path, body, recaptchaAction) {
     ? await import('./simulate-date.js') : null;
   const url = `${getConfig().apiOrigin}${path}`;
   const send = async () => {
+    const session = getToken();
+    if (path === '/orders' && session !== initialSession) throw await sessionChangedError();
     try {
       const resp = await apiFetch(simulation ? simulation.withSimulatedDate(url) : url, {
         method: 'POST',
-        headers,
+        headers: session ? { ...headers, Authorization: `Bearer ${session}` } : headers,
         body: JSON.stringify(payload),
       }, { retry: path !== '/orders', fetchFn: loggedFetch });
       return { resp, data: await resp.json() };

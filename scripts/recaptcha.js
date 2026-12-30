@@ -1,7 +1,7 @@
 import { isProdHost } from './scripts.js';
 /**
- * Google reCAPTCHA Enterprise integration for the protected unauthenticated
- * write endpoints on the Commerce API:
+ * Google reCAPTCHA Enterprise integration for the protected write endpoints
+ * on the Commerce API:
  *
  *   POST /auth/login         → action 'auth_login'
  *   POST /orders/preview     → action 'orders_preview'

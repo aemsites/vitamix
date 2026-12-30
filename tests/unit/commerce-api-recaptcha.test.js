@@ -7,8 +7,11 @@
  */
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { previewOrder, createOrder, isRecaptchaError } from '../../scripts/commerce-api.js';
-import { __resetScripts } from './mocks/scripts.mjs';
+import {
+  previewOrder, createOrder, estimatePrice, estimateShipping, isRecaptchaError,
+} from '../../scripts/commerce-api.js';
+import { ORDER_REVIEW_REQUIRED } from '../../scripts/commerce/order-details.js';
+import { __resetScripts, __setLocale } from './mocks/scripts.mjs';
 
 const RECAPTCHA_FAILED = 'ADOBE_COMMERCE_RECAPTCHA_FAILED';
 
@@ -59,19 +62,21 @@ const rejection = (reason) => ({
  */
 function installGrecaptcha(results) {
   const queue = [...results];
+  const actions = [];
   let executeCalls = 0;
   globalThis.window.grecaptcha = {
     enterprise: {
       ready: (cb) => cb(),
-      execute: async () => {
+      execute: async (siteKey, { action } = {}) => {
         executeCalls += 1;
+        actions.push(action);
         const next = queue.shift();
         if (next instanceof Error) throw next;
         return next;
       },
     },
   };
-  return { get executeCalls() { return executeCalls; } };
+  return { get executeCalls() { return executeCalls; }, actions };
 }
 
 beforeEach(() => {
@@ -188,18 +193,175 @@ test('post: logs the mint failure reason when no token could be minted', async (
   assert.equal(opsLogs[0].recaptcha.sdkWarm, false);
 });
 
-test('post: signed-in shoppers skip reCAPTCHA and never retry', async () => {
+function signIn() {
   globalThis.localStorage.setItem('auth_token', makeJwt(Math.floor(Date.now() / 1000) + 3600));
+}
+
+test('post: signed-in order preview sends the Bearer and reCAPTCHA tokens', async () => {
+  signIn();
   const sdk = installGrecaptcha(['tok-1']);
-  mockApi([rejection('token_required')]);
+  mockApi([{ status: 200, body: { total: '10.00' } }]);
 
-  await assert.rejects(previewOrder({ items: [] }));
+  await previewOrder({ items: [] });
 
-  assert.equal(sdk.executeCalls, 0);
   assert.equal(apiCalls.length, 1);
-  assert.equal(apiCalls[0].headers['X-Recaptcha-Token'], undefined);
   assert.ok(apiCalls[0].headers.Authorization.startsWith('Bearer '));
-  assert.equal(opsLogs[0].recaptcha, undefined);
+  assert.equal(apiCalls[0].headers['X-Recaptcha-Token'], 'tok-1');
+  assert.deepEqual(sdk.actions, ['orders_preview']);
+});
+
+test('post: signed-in order create sends the Bearer and reCAPTCHA tokens', async () => {
+  signIn();
+  const sdk = installGrecaptcha(['tok-1']);
+  mockApi([{ status: 200, body: { order: { id: 'o-1' } } }]);
+
+  await createOrder({ items: [] });
+
+  assert.equal(apiCalls.length, 1);
+  assert.ok(apiCalls[0].headers.Authorization.startsWith('Bearer '));
+  assert.equal(apiCalls[0].headers['X-Recaptcha-Token'], 'tok-1');
+  assert.deepEqual(sdk.actions, ['orders_create']);
+});
+
+test('post: signed-in request still goes out when no token can be minted', async () => {
+  signIn();
+  // No SDK and no DOM in the test runtime: the load fails immediately.
+  mockApi([{ status: 200, body: { order: { id: 'o-1' } } }]);
+
+  const result = await createOrder({ items: [] });
+
+  assert.deepEqual(result, { order: { id: 'o-1' } });
+  assert.equal(apiCalls.length, 1);
+  assert.ok(apiCalls[0].headers.Authorization.startsWith('Bearer '));
+  assert.equal(apiCalls[0].headers['X-Recaptcha-Token'], undefined);
+});
+
+test('post: signed-in retry sends a fresh token and keeps the Bearer token', async () => {
+  signIn();
+  const sdk = installGrecaptcha(['tok-1', 'tok-2']);
+  mockApi([rejection('token_required'), { status: 200, body: { total: '10.00' } }]);
+
+  const result = await previewOrder({ items: [] });
+
+  assert.deepEqual(result, { total: '10.00' });
+  assert.equal(apiCalls.length, 2);
+  assert.equal(apiCalls[0].headers['X-Recaptcha-Token'], 'tok-1');
+  assert.equal(apiCalls[1].headers['X-Recaptcha-Token'], 'tok-2');
+  assert.equal(apiCalls[1].headers.Authorization, apiCalls[0].headers.Authorization);
+  assert.ok(apiCalls[1].headers.Authorization.startsWith('Bearer '));
+  assert.deepEqual(sdk.actions, ['orders_preview', 'orders_preview']);
+  assert.equal(opsLogs.length, 0);
+});
+
+test('post: signed-in rejection after the retry logs mint diagnostics', async () => {
+  signIn();
+  installGrecaptcha(['tok-1', 'tok-2']);
+  mockApi([rejection('invalid'), rejection('invalid')]);
+
+  await assert.rejects(previewOrder({ items: [] }), (err) => isRecaptchaError(err));
+
+  assert.equal(apiCalls.length, 2);
+  assert.equal(opsLogs[0].recaptcha.minted, true);
+  assert.equal(opsLogs[0].recaptcha.retry.minted, true);
+});
+
+/** SDK whose nth execute() runs `changes[n]` before returning a token. */
+function installSlowGrecaptcha(...changes) {
+  let calls = 0;
+  globalThis.window.grecaptcha = {
+    enterprise: {
+      ready: (cb) => cb(),
+      execute: async () => {
+        changes[calls]?.();
+        calls += 1;
+        return `tok-${calls}`;
+      },
+    },
+  };
+}
+
+const signOut = () => localStorage.removeItem('auth_token');
+const switchAccount = () => {
+  localStorage.setItem('auth_token', makeJwt(Math.floor(Date.now() / 1000) + 7200));
+};
+
+[
+  ['a sign-out', signIn, signOut],
+  ['an account switch', signIn, switchAccount],
+  ['a sign-in', () => {}, signIn],
+].forEach(([name, start, change]) => {
+  test(`post: does not create an order after ${name} during the mint`, async () => {
+    start();
+    installSlowGrecaptcha(change);
+    mockApi([{ status: 200, body: { order: { id: 'o-1' } } }]);
+
+    await assert.rejects(createOrder({ items: [] }), (err) => {
+      assert.equal(err.code, ORDER_REVIEW_REQUIRED);
+      assert.match(err.message, /sign-in status changed/);
+      assert.equal(err.body.message, err.message);
+      return true;
+    });
+    assert.equal(apiCalls.length, 0);
+    assert.equal(opsLogs.length, 0);
+  });
+
+  test(`post: does not resend an order after ${name} during the retry mint`, async () => {
+    start();
+    installSlowGrecaptcha(null, change);
+    mockApi([rejection('invalid'), { status: 200, body: { order: { id: 'o-1' } } }]);
+
+    await assert.rejects(createOrder({ items: [] }), (err) => err.code === ORDER_REVIEW_REQUIRED);
+    assert.equal(apiCalls.length, 1);
+  });
+});
+
+test('post: localizes the session-changed message', async () => {
+  signIn();
+  __setLocale({ locale: 'ca', language: 'fr_ca' });
+  installSlowGrecaptcha(signOut);
+  mockApi([]);
+
+  await assert.rejects(createOrder({ items: [] }), /Votre session a changé/);
+});
+
+test('post: a preview uses the current session after a change during the mint', async () => {
+  signIn();
+  installSlowGrecaptcha(signOut);
+  mockApi([{ status: 200, body: { total: '10.00' } }]);
+
+  await previewOrder({ items: [] });
+
+  assert.equal(apiCalls.length, 1);
+  assert.equal(apiCalls[0].headers.Authorization, undefined);
+  assert.equal(apiCalls[0].headers['X-Recaptcha-Token'], 'tok-1');
+});
+
+[false, true].forEach((signedIn) => {
+  test(`post: estimates mint no token (${signedIn ? 'signed in' : 'guest'})`, async () => {
+    if (signedIn) signIn();
+    const sdk = installGrecaptcha(['tok-1']);
+    mockApi([{ status: 200, body: {} }, { status: 200, body: { rates: [] } }]);
+
+    await estimatePrice('us', [], 'CODE');
+    await estimateShipping('us', 'CA', []);
+
+    assert.equal(sdk.executeCalls, 0);
+    assert.equal(apiCalls.length, 2);
+    apiCalls.forEach(({ headers }) => assert.equal(headers['X-Recaptcha-Token'], undefined));
+  });
+});
+
+test('post: guest requests send the reCAPTCHA token without a Bearer token', async () => {
+  const sdk = installGrecaptcha(['tok-1', 'tok-2']);
+  mockApi([{ status: 200, body: {} }, { status: 200, body: {} }]);
+
+  await previewOrder({ items: [] });
+  await createOrder({ items: [] });
+
+  assert.deepEqual(sdk.actions, ['orders_preview', 'orders_create']);
+  assert.equal(apiCalls[0].headers['X-Recaptcha-Token'], 'tok-1');
+  assert.equal(apiCalls[1].headers['X-Recaptcha-Token'], 'tok-2');
+  apiCalls.forEach(({ headers }) => assert.equal(headers.Authorization, undefined));
 });
 
 test('isRecaptchaError: matches the reCAPTCHA error code', () => {

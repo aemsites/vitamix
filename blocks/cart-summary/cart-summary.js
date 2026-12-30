@@ -11,7 +11,6 @@ import { getActiveProviders } from '../checkout/checkout-payment.js';
 import { initIDMe, syncIDMeVisibility } from '../../scripts/commerce/idme.js';
 import { getLocaleAndLanguage } from '../../scripts/scripts.js';
 import { createCheckedOrder } from '../../scripts/commerce/order-details.js';
-import { isLoggedIn } from '../../scripts/auth-api.js';
 // Namespace import: a cached base `recaptcha.js` lacks `warmRecaptchaOnInteraction`,
 // and a named import of it would stop this block from linking after a deployment.
 import * as recaptchaApi from '../../scripts/recaptcha.js';
@@ -540,10 +539,8 @@ export default async function decorate(block) {
   if (available.length) {
     available.forEach((p) => p.renderExpressButton(expressContainer, callbacks));
     expressSection.hidden = false;
-    // Express previews need a reCAPTCHA token (signed-out shoppers only). Start
-    // the SDK download on the first interaction so a slow connection has a
-    // head start before the wallet sheet asks for one; LCP is final by then.
-    if (!isLoggedIn()) recaptchaApi.warmRecaptchaOnInteraction?.();
+    // Load the reCAPTCHA SDK after the first interaction, when LCP is final.
+    recaptchaApi.warmRecaptchaOnInteraction?.();
   }
 
   if (getLocaleAndLanguage().locale === 'us') {
