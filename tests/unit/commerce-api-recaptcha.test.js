@@ -10,7 +10,8 @@ import assert from 'node:assert/strict';
 import {
   previewOrder, createOrder, estimatePrice, estimateShipping, isRecaptchaError,
 } from '../../scripts/commerce-api.js';
-import { __resetScripts } from './mocks/scripts.mjs';
+import { ORDER_REVIEW_REQUIRED } from '../../scripts/commerce/order-details.js';
+import { __resetScripts, __setLocale } from './mocks/scripts.mjs';
 
 const RECAPTCHA_FAILED = 'ADOBE_COMMERCE_RECAPTCHA_FAILED';
 
@@ -262,6 +263,77 @@ test('post: signed-in rejection after the retry logs mint diagnostics', async ()
   assert.equal(apiCalls.length, 2);
   assert.equal(opsLogs[0].recaptcha.minted, true);
   assert.equal(opsLogs[0].recaptcha.retry.minted, true);
+});
+
+/** SDK whose nth execute() runs `changes[n]` before returning a token. */
+function installSlowGrecaptcha(...changes) {
+  let calls = 0;
+  globalThis.window.grecaptcha = {
+    enterprise: {
+      ready: (cb) => cb(),
+      execute: async () => {
+        changes[calls]?.();
+        calls += 1;
+        return `tok-${calls}`;
+      },
+    },
+  };
+}
+
+const signOut = () => localStorage.removeItem('auth_token');
+const switchAccount = () => {
+  localStorage.setItem('auth_token', makeJwt(Math.floor(Date.now() / 1000) + 7200));
+};
+
+[
+  ['a sign-out', signIn, signOut],
+  ['an account switch', signIn, switchAccount],
+  ['a sign-in', () => {}, signIn],
+].forEach(([name, start, change]) => {
+  test(`post: does not create an order after ${name} during the mint`, async () => {
+    start();
+    installSlowGrecaptcha(change);
+    mockApi([{ status: 200, body: { order: { id: 'o-1' } } }]);
+
+    await assert.rejects(createOrder({ items: [] }), (err) => {
+      assert.equal(err.code, ORDER_REVIEW_REQUIRED);
+      assert.match(err.message, /sign-in status changed/);
+      assert.equal(err.body.message, err.message);
+      return true;
+    });
+    assert.equal(apiCalls.length, 0);
+    assert.equal(opsLogs.length, 0);
+  });
+
+  test(`post: does not resend an order after ${name} during the retry mint`, async () => {
+    start();
+    installSlowGrecaptcha(null, change);
+    mockApi([rejection('invalid'), { status: 200, body: { order: { id: 'o-1' } } }]);
+
+    await assert.rejects(createOrder({ items: [] }), (err) => err.code === ORDER_REVIEW_REQUIRED);
+    assert.equal(apiCalls.length, 1);
+  });
+});
+
+test('post: localizes the session-changed message', async () => {
+  signIn();
+  __setLocale({ locale: 'ca', language: 'fr_ca' });
+  installSlowGrecaptcha(signOut);
+  mockApi([]);
+
+  await assert.rejects(createOrder({ items: [] }), /Votre session a changé/);
+});
+
+test('post: a preview uses the current session after a change during the mint', async () => {
+  signIn();
+  installSlowGrecaptcha(signOut);
+  mockApi([{ status: 200, body: { total: '10.00' } }]);
+
+  await previewOrder({ items: [] });
+
+  assert.equal(apiCalls.length, 1);
+  assert.equal(apiCalls[0].headers.Authorization, undefined);
+  assert.equal(apiCalls[0].headers['X-Recaptcha-Token'], 'tok-1');
 });
 
 [false, true].forEach((signedIn) => {

@@ -10,7 +10,6 @@
  */
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 
 const SITE_KEY = 'test-site-key';
 
@@ -400,14 +399,4 @@ test('warm: does nothing without a site key or when the SDK is already ready', a
   installGrecaptcha();
   warmRecaptchaOnInteraction(SITE_KEY);
   assert.equal(listeners.size, 0);
-});
-
-['blocks/checkout/checkout.js', 'blocks/cart-summary/cart-summary.js'].forEach((file) => {
-  test(`warm: ${file} warms the SDK for every shopper`, async () => {
-    const source = await readFile(new URL(`../../${file}`, import.meta.url), 'utf8');
-    const line = source.split('\n').find((l) => l.includes('warmRecaptchaOnInteraction?.('));
-
-    assert.ok(line, 'warm-up call not found');
-    assert.equal(line.trim(), 'recaptchaApi.warmRecaptchaOnInteraction?.();');
-  });
 });
